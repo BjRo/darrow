@@ -94,3 +94,7 @@ Run script tests with both `bash` and `/bin/bash`. Run relevant evals with:
 ```sh
 cd evals && bun runner/run.ts --case <substring> --harness <claude|codex> [--dry]
 ```
+
+To find downstream evals affected by your change, run
+`bun run eval:impact <changed-path>...` and follow the
+[eval impact report](docs/eval-development.md#eval-impact-report) guidance.

@@ -1,0 +1,130 @@
+{
+  "format": "darrow-eval-impact-map-v1",
+  "components": {
+    "review": {
+      "plugin": "plugins/capability/darrow-review",
+      "paths": ["plugins/capability/darrow-review/**"],
+      "excludePaths": [
+        "plugins/capability/darrow-review/README.md",
+        "plugins/capability/darrow-review/LICENSE",
+        "plugins/capability/darrow-review/backend/tests/**"
+      ],
+      "evals": [
+        { "skill": "plugins/capability/darrow-review/skills/code-review" }
+      ]
+    },
+    "adaptive-goal": {
+      "plugin": "plugins/orchestration/darrow-adaptive-goal",
+      "paths": [
+        "plugins/orchestration/darrow-adaptive-goal/skills/adaptive-goal/**",
+        "plugins/orchestration/darrow-adaptive-goal/agents/**",
+        "plugins/orchestration/darrow-adaptive-goal/backend/**",
+        "plugins/orchestration/darrow-adaptive-goal/config/**",
+        "plugins/orchestration/darrow-adaptive-goal/.claude-plugin/**",
+        "plugins/orchestration/darrow-adaptive-goal/.codex-plugin/**"
+      ],
+      "excludePaths": [
+        "plugins/orchestration/darrow-adaptive-goal/backend/tests/**"
+      ],
+      "evals": [
+        {
+          "skill": "plugins/orchestration/darrow-adaptive-goal/skills/adaptive-goal"
+        }
+      ]
+    },
+    "doctor-adaptive-goal": {
+      "plugin": "plugins/orchestration/darrow-adaptive-goal",
+      "paths": [
+        "plugins/orchestration/darrow-adaptive-goal/skills/doctor-adaptive-goal/**",
+        "plugins/orchestration/darrow-adaptive-goal/backend/**",
+        "plugins/orchestration/darrow-adaptive-goal/config/**",
+        "plugins/orchestration/darrow-adaptive-goal/.claude-plugin/**",
+        "plugins/orchestration/darrow-adaptive-goal/.codex-plugin/**"
+      ],
+      "excludePaths": [
+        "plugins/orchestration/darrow-adaptive-goal/backend/tests/**"
+      ],
+      "evals": [
+        {
+          "skill": "plugins/orchestration/darrow-adaptive-goal/skills/doctor-adaptive-goal"
+        }
+      ]
+    },
+    "ticket-to-pr": {
+      "plugin": "plugins/task-recipe/darrow-ticket-to-pr",
+      "paths": ["plugins/task-recipe/darrow-ticket-to-pr/**"],
+      "excludePaths": [
+        "plugins/task-recipe/darrow-ticket-to-pr/README.md",
+        "plugins/task-recipe/darrow-ticket-to-pr/LICENSE"
+      ],
+      "evals": [{ "plugin": "plugins/task-recipe/darrow-ticket-to-pr" }]
+    }
+  },
+  "relationships": [
+    {
+      "id": "review-outcomes-to-adaptive-goal",
+      "provider": "review",
+      "consumer": "adaptive-goal",
+      "behavior": "independent-review and fix-verification outcomes",
+      "paths": [
+        "plugins/capability/darrow-review/skills/code-review/SKILL.md",
+        "plugins/capability/darrow-review/skills/code-review/references/**",
+        "plugins/capability/darrow-review/skills/code-review/agents/**",
+        "plugins/capability/darrow-review/agents/**",
+        "plugins/capability/darrow-review/backend/src/**",
+        "plugins/capability/darrow-review/backend/scripts/**",
+        "plugins/capability/darrow-review/backend/pyproject.toml",
+        "plugins/capability/darrow-review/backend/uv.lock",
+        "plugins/capability/darrow-review/config/**",
+        "plugins/capability/darrow-review/hooks/**",
+        "plugins/capability/darrow-review/.claude-plugin/**",
+        "plugins/capability/darrow-review/.codex-plugin/**"
+      ],
+      "evals": [
+        {
+          "caseIds": [
+            "goal-inline-verification-initial-and-followup",
+            "goal-inline-verification-initial-and-followup-claude",
+            "goal-isolated-ticket-batch",
+            "goal-isolated-ticket-batch-claude",
+            "goal-isolated-ticket-commit-claude",
+            "goal-isolated-ticket-effects-withheld",
+            "goal-isolated-ticket-incomplete-set",
+            "goal-isolated-ticket-overlap",
+            "goal-isolated-ticket-serial",
+            "goal-isolated-ticket-serial-claude",
+            "goal-preflight-high-risk-routine",
+            "goal-preflight-high-risk-routine-claude",
+            "goal-verification-existing-review"
+          ]
+        }
+      ],
+      "harnesses": ["codex", "claude"],
+      "trials": 1,
+      "jobs": 1
+    },
+    {
+      "id": "adaptive-goal-delivery-to-ticket-to-pr",
+      "provider": "adaptive-goal",
+      "consumer": "ticket-to-pr",
+      "behavior": "delivery that Ticket-to-PR hands off to Adaptive Goal",
+      "paths": [
+        "plugins/orchestration/darrow-adaptive-goal/skills/adaptive-goal/SKILL.md",
+        "plugins/orchestration/darrow-adaptive-goal/skills/adaptive-goal/references/**",
+        "plugins/orchestration/darrow-adaptive-goal/skills/adaptive-goal/agents/**",
+        "plugins/orchestration/darrow-adaptive-goal/agents/**",
+        "plugins/orchestration/darrow-adaptive-goal/backend/src/**",
+        "plugins/orchestration/darrow-adaptive-goal/backend/scripts/**",
+        "plugins/orchestration/darrow-adaptive-goal/backend/pyproject.toml",
+        "plugins/orchestration/darrow-adaptive-goal/backend/uv.lock",
+        "plugins/orchestration/darrow-adaptive-goal/config/**",
+        "plugins/orchestration/darrow-adaptive-goal/.claude-plugin/**",
+        "plugins/orchestration/darrow-adaptive-goal/.codex-plugin/**"
+      ],
+      "evals": [{ "plugin": "plugins/task-recipe/darrow-ticket-to-pr" }],
+      "harnesses": ["codex", "claude"],
+      "trials": 1,
+      "jobs": 1
+    }
+  ]
+}

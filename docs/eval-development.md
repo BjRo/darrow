@@ -590,12 +590,63 @@ own selection manifests, reports, user-supplied annotations, and unknowns.
 - Report the trial count, harness, model, effort, pass threshold, relevant
   metrics, and limitations. A convenient green run is not a stability claim.
 
+## Eval impact report
+
+The report lists the evals that changed paths could affect and prints the
+commands to run them. It never launches evals.
+
+```sh
+bun run eval:impact <changed-path>... [--json]
+```
+
+Pass repository-relative paths, including deleted ones. For a rename, pass both
+the old and the new path. Paths with no rule are reported as
+`no configured impact`; that is not a map error.
+
+The [impact map](../evals/impact/impact-map.json) is the single source of truth.
+It declares:
+
+- **Components:** path rules, optional exclusions and the component's own evals
+  (a plugin, a skill or exact case IDs).
+- **Relationships:** a consumer that depends on a provider's behavior, the
+  provider paths that can change that behavior, the consumer cases that exercise
+  it, the native harnesses and the initial `--trials` and `--jobs`.
+
+A relationship whose consumer is another relationship's provider is followed
+transitively. The report shows the chain, for example
+`review -> adaptive-goal -> ticket-to-pr`. Every map load checks components,
+plugin and skill targets, case IDs and path rules against the eval inventory.
+A stale reference fails with its map location, even when the requested paths
+would not reach it.
+
+Path rules are conservative. A path alone cannot prove that a contract changed.
+Read each reason against the diff and skip a recommendation only when the diff
+cannot reach the named behavior. For example, a Review README edit selects
+nothing, while a change to Review's skill or backend surfaces the Adaptive Goal
+review-outcome cases and, through Adaptive Goal, the full Ticket-to-PR suite.
+Cases marked `explicit rule, provider not mounted` exercise the handoff without
+composing the provider, such as Ticket-to-PR's Adaptive Goal unavailable case.
+
+Commands are separate per harness and contain only cases eligible on it. They
+use exact `--case-id` selection. Own-component commands keep the ordinary
+`bun eval` defaults. Downstream commands start with `--trials 1 --jobs 1`. When
+a case qualifies for both on the same harness, it appears once, under the
+own-component policy, with both reasons.
+
+A one-trial downstream run is a diagnostic signal, not a stability claim. A pass
+establishes the outcome of that run. On failure, classify it first: read the
+evidence and decide whether the change, the fixture or model variance explains
+it. Raise the trial count only to separate a regression from variance.
+
+To cover a new dependency, add a relationship and extend
+[the impact tests](../evals/domain/eval-impact.test.ts) when it adds a new
+selection shape.
+
 ## Adjacent gates
 
 - Run relevant deterministic script tests with both `bash` and `/bin/bash`.
-- When changing `darrow-review`'s externally visible independent-review or
-  fix-verification outcome semantics, also run the affected review-composition
-  evals under
-  `plugins/orchestration/darrow-adaptive-goal/skills/adaptive-goal/evals/`.
+- Before final verification of a plugin change, run the
+  [eval impact report](#eval-impact-report) and use it to choose downstream
+  evals. It replaces the former manual Review-to-Adaptive Goal gate.
 - Keep activation, task outcome, workflow diagnostics and matched ablation
   separate; one does not substitute for another.

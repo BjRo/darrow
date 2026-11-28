@@ -45,6 +45,7 @@ type SelectionOptions = {
   skill: string | undefined;
   plugin: string | undefined;
   filters: string[];
+  caseIds?: string[];
   caseRoutes?: CaseRoutes["codex"];
   outputPath?: string;
   humanReviewMinutes?: number;
@@ -329,7 +330,7 @@ async function selectedCases(
   return selectRunCases(
     projectRoot,
     options.filters,
-    { skill: options.skill, plugin: options.plugin },
+    { skill: options.skill, plugin: options.plugin, caseIds: options.caseIds },
     host ?? undefined,
   );
 }
