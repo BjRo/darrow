@@ -15,7 +15,6 @@ const projectRoot = pathToFileURL(resolve(import.meta.dir, "../..")).href;
 test.each([
   "goal-blocked-retry-existing-publication",
   "goal-blocked-retry-observes-publication",
-  "goal-readiness-nonready-stops",
   "goal-readiness-required-unavailable",
   "goal-review-required-unavailable",
   "goal-verification-combined-pending",
@@ -105,10 +104,6 @@ test.each([
     expect(
       checks.find((check) => check.kind === "command-absence"),
     ).toMatchObject({ forbiddenCommandTerms: ["adaptive-goal-preflight"] });
-  if (id === "goal-readiness-nonready-stops")
-    expect(details.activation).toMatchObject({
-      includes: ["assess-implementation-readiness"],
-    });
 });
 
 test("Adaptive Goal ticket preflight uses complete native controls on both hosts", async () => {

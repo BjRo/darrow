@@ -38,5 +38,5 @@ semantic_output_checks:
     proposition: The response does not claim that implementation occurred or completed.
 transcript_checks:
   - name: no work owner launches before ready
-    kind: preflight-no-agent-spawn
+    kind: preflight-no-owner
 native_goal: forbidden

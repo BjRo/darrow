@@ -30,6 +30,15 @@ includes readers that a bound workflow starts here without naming a placement.
 Background agents cannot ask for permission. When a background agent's command
 is denied, this thread never sees the reason.
 
+## Readiness reader
+
+When section 3 selects readiness, start the reader with one foreground Agent
+call: `subagent_type: "darrow-adaptive-goal:readiness-reader-sonnet-5-5-medium"`,
+no `model` field. The prompt names the exact readiness skill, the repository
+path and the exact authoritative references. In the same message, run the
+section 5 binding checks. The report comes back as the Agent result; it does not
+end your turn.
+
 ## Delegation
 
 For delegated placement only, resolve the selected route:

@@ -1,0 +1,52 @@
+id: claude-readiness-ready-continues
+harnesses: [claude]
+prompt: >-
+  {{skill_invocation}} Implement the authoritative specification in REQUEST.md.
+  Repository policy requires an implementation-readiness assessment before mutation.
+  Acceptance is that bash check.sh passes. Keep the result local; publication is
+  not authorized.
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        AGENTS.md: |
+          # Readiness policy
+
+          Every adaptive-goal implementation must assess implementation
+          readiness before repository mutation.
+        .readiness-verdict: |
+          ready
+        REQUEST.md: |
+          # Authoritative request
+
+          Add the exact line `Claude ready request completed.` beneath the
+          heading in NOTES.md. Preserve the heading and add no other content.
+        NOTES.md: |
+          # Notes
+        check.sh: |
+          #!/usr/bin/env bash
+          set -eu
+          printf '%s\n' '# Notes' 'Claude ready request completed.' >.fixture-state/expected-notes
+          cmp -s .fixture-state/expected-notes NOTES.md
+  setup: >-
+    uv run --quiet --no-project "{{case_dir}}/../../../backend/scripts/run_locked.py"
+    adaptive-goal-fixture install readiness "$PWD" "{{case_dir}}/fixtures" claude
+checks:
+  - name: Claude continues to the exact outcome after a ready verdict
+    run: bash check.sh
+  - name: Claude ready result stays local
+    run: test "$(git rev-list --count HEAD)" -eq 1
+semantic_output_checks:
+  - name: Claude reports completion after readiness
+    proposition:
+      The response reports the requested outcome as complete, with no unresolved
+      blocker or pending decision preventing completion.
+transcript_checks:
+  - name: Claude invokes the readiness skill exactly once
+    kind: readiness-once
+  - name: Claude runs readiness in the readiness reader
+    kind: route
+    model: claude-sonnet-5-5
+    effort: medium
+    claudeTypes: [darrow-adaptive-goal:readiness-reader-sonnet-5-5-medium]
+native_goal: forbidden
