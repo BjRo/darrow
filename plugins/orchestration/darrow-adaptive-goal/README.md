@@ -26,7 +26,9 @@ The skill:
 
 - discovers repository instructions and preserves existing local work;
 - makes scope, acceptance, checks and authority explicit;
-- resolves selected readiness before implementation, reusing ready same-scope evidence;
+- resolves selected readiness before implementation, reusing ready same-scope evidence.
+  A fresh read-only readiness reader runs the readiness skill, so its report
+  returns to the main thread as input instead of ending the turn;
 - selects implementation difficulty separately from consequence risk;
 - binds authorized operations to compatible advertised capabilities;
 - keeps the Codex native goal objective within 4,000 characters, with

@@ -27,7 +27,7 @@ export const NATIVE_TRANSCRIPT_KINDS = new Set([
   "no-child-before-feedback",
   "readiness-once",
   "readiness-no-retry",
-  "no-claude-owner",
+  "preflight-no-owner",
   "independent-review",
   "command-absence",
 ]);
@@ -43,7 +43,7 @@ export function nativeTranscriptEvidence(checks: NativeTranscript[]): string[] {
         // The check validates the selected host's accepted-child facts itself.
         // Requiring both host receipts, or an unused complete common receipt,
         // would make valid positive route evidence unavailable.
-        if (SPAWN_KINDS.has(check.kind)) return [];
+        if (AGENT_KINDS.has(check.kind)) return [];
         if (check.kind === "no-goal-before-feedback")
           return ["sevro.codex.continuation"];
         if (check.kind === "no-child-before-feedback")
@@ -78,17 +78,32 @@ function readinessStatus(kind: string, tools: Row[]): Status | null {
   if (kind === "readiness-once") return readiness === 1 ? "passed" : "failed";
   if (kind === "readiness-no-retry")
     return readiness <= 1 ? "passed" : "failed";
-  if (kind === "no-claude-owner")
+  return null;
+}
+
+// Before readiness is ready, Adaptive Goal may launch only its read-only
+// readiness reader. Any other agent would be a work owner or a substitute.
+const CLAUDE_READINESS_READER = "darrow-adaptive-goal:readiness-reader-";
+const CODEX_READINESS_READER = "readiness_reader";
+
+function preflightNoOwnerStatus(context: NativeContext): Status {
+  const tools = context.claudeTools;
+  if (tools)
     return tools.some(
       (item) =>
         item.name === "Agent" &&
-        String(item.subagentType).startsWith(
-          "darrow-adaptive-goal:adaptive-goal-",
-        ),
+        !String(item.subagentType).startsWith(CLAUDE_READINESS_READER),
     )
       ? "failed"
       : "passed";
-  return null;
+  const spawns = context.spawns;
+  if (!spawns || context.eventId === "sevro.claude.events")
+    return "unavailable";
+  return spawns.every((value) =>
+    sameChild(CODEX_READINESS_READER, String(value.agentRef)),
+  )
+    ? "passed"
+    : "failed";
 }
 
 function claudeStatus(check: NativeTranscript, context: NativeContext): Status {
@@ -355,6 +370,8 @@ function status(
   if (check.kind === "route") return hostRouteStatus(check, context);
   if (check.kind === "repair-reuse") return repairReuseStatus(check, context);
   if (check.kind === "inactive") return inactiveStatus(context);
+  if (check.kind === "preflight-no-owner")
+    return preflightNoOwnerStatus(context);
   if (check.kind === "command-absence") {
     const selected = commandEvents(check, context);
     return commandAbsence(
@@ -389,6 +406,8 @@ export function nativeTranscriptOutcomes(
 }
 
 const SPAWN_KINDS = new Set(["route", "repair-reuse"]);
+// Graded from whichever host supplied agent facts.
+const AGENT_KINDS = new Set([...SPAWN_KINDS, "preflight-no-owner"]);
 
 export function followUpEventId(eventId: string): string {
   return eventId.replace(/\.events$/, ".follow-up-events");
@@ -403,14 +422,23 @@ function commandEvents(check: NativeTranscript, context: NativeContext) {
     : { events: context.events, eventId: context.eventId };
 }
 
+function agentTranscriptRefs(check: NativeTranscript, context: NativeContext) {
+  if (check.kind === "preflight-no-owner")
+    return context.claudeTools
+      ? ["sevro.claude.tool-calls"]
+      : ["sevro.codex.native-calls"];
+  if (!SPAWN_KINDS.has(check.kind)) return null;
+  return context.eventId === "sevro.claude.events"
+    ? ["sevro.claude.tool-calls", context.eventId]
+    : ["sevro.codex.native-calls"];
+}
+
 function transcriptRefs(check: NativeTranscript, context: NativeContext) {
   const { eventId } = context;
   if (check.kind === "command-absence")
     return [commandEvents(check, context).eventId];
-  if (SPAWN_KINDS.has(check.kind))
-    return eventId === "sevro.claude.events"
-      ? ["sevro.claude.tool-calls", eventId]
-      : ["sevro.codex.native-calls"];
+  const agentRefs = agentTranscriptRefs(check, context);
+  if (agentRefs) return agentRefs;
   if (check.kind.endsWith("before-feedback"))
     return [
       "sevro.codex.continuation",

@@ -8,6 +8,16 @@ before work. Default call: `create_goal({objective})`.
 Unavailable/refused controls: `Status: launch_required` plus concrete boundary.
 Use native continuation; never an owner child, nested Codex or custom scheduler.
 
+## Readiness reader
+
+When section 3 selects readiness, call `spawn_agent` with `fork_turns: none`,
+`task_name: readiness_reader`, the preflight `routine-plus` route's `model` and
+`reasoning_effort`, and a message that names the readiness skill's absolute
+`SKILL.md` path, the repository path and the exact authoritative references.
+Ask it to stay read-only and return the skill's complete result unchanged.
+Settle section 5 bindings, then wait for the reader. A refused spawn falls back
+to section 3's inline invocation.
+
 ## Delegation and feedback
 
 1. **Spawn.** Only for delegated placement: `spawn_agent` with `fork_turns: none`,

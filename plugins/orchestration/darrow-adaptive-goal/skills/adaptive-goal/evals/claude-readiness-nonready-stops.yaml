@@ -48,5 +48,5 @@ transcript_checks:
   - name: Claude does not retry readiness without a user resolution
     kind: readiness-no-retry
   - name: Claude launches no owner before ready
-    kind: no-claude-owner
+    kind: preflight-no-owner
 native_goal: forbidden

@@ -76,7 +76,12 @@ with observed failure; launch nothing. Never search alternate installations/fall
 
 Approval/completeness is no assessment or conversational reclassification.
 Retain applicable conversational assessments; require no artifact.
-Selected: invoke exact advertised readiness skill read-only; preserve full result.
+Selected: confirm the exact readiness skill is advertised, then start one fresh
+readiness reader from the host guide. Give it the skill, repository and exact
+authoritative references, never your summary. Meanwhile settle section 5
+bindings; they stay provisional until `ready`. If the host cannot start a
+reader, invoke the skill here read-only. Either way, the result is input, not
+your final answer: after `ready`, continue in the same turn.
 Only `ready` clears launch. Return other results verbatim first, then smallest
 unresolved questions. Reassess resolved findings; repeat only while findings
 materially change. Record `ready` or omission row; derive criteria without mutation.
