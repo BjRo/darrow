@@ -42,8 +42,12 @@ unknown; the value does not establish that review occurred or change grading.
 ## Direct case selection
 
 `--plugin` and `--skill` select exact owning directories and intersect.
-Repeatable `--case` substring filters match any supplied value. With no selectors,
-all canonical repository-skill, plugin-skill and experiment cases are selected.
+Repeatable `--case` substring filters match any supplied value. Repeatable
+`--case-id` values select exact case IDs, so `--case-id goal-x` never selects
+`goal-x-claude`. Both forms combine as a union. An exact ID that does not exist,
+lies outside `--plugin` or `--skill`, or excludes the selected harness fails the
+invocation. With no selectors, all canonical repository-skill, plugin-skill and
+experiment cases are selected.
 Cases are sorted and run sequentially; `--jobs` controls trials within a case.
 
 `--case-routes` supplies per-case candidate model/effort mappings independently

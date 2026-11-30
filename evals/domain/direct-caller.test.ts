@@ -304,6 +304,68 @@ test.each(["-1", "NaN", "Infinity", "-Infinity", "", " "])(
   },
 );
 
+test("direct caller selects exact case IDs alongside substring filters", async () => {
+  const { root, binary, credential } = await fixture();
+  const cases = join(root, "evals/experiments/example/cases");
+  const similar = JSON.parse(
+    await readFile(join(cases, "direct-alpha.yaml"), "utf8"),
+  );
+  await writeFile(
+    join(cases, "direct-alpha-claude.yaml"),
+    JSON.stringify({ ...similar, id: "direct-alpha-claude" }),
+  );
+  const base = (results: string) => [
+    "--project-root",
+    root,
+    "--results-root",
+    results,
+    "--harness",
+    "codex",
+    "--trials",
+    "1",
+    "--jobs",
+    "1",
+    "--dry",
+  ];
+  const selected = async (name: string, selectors: string[]) => {
+    const results = join(root, name);
+    const run = await invoke(root, [
+      ...base(results),
+      ...selectors,
+      "--",
+      ...nativeArgs(binary, credential),
+    ]);
+    expect(run.code, run.stderr + run.stdout).toBe(0);
+    return JSON.parse(run.stdout).caseIds;
+  };
+  expect(await selected("substring", ["--case", "direct-alpha"])).toEqual([
+    "direct-alpha",
+    "direct-alpha-claude",
+  ]);
+  expect(await selected("exact", ["--case-id", "direct-alpha"])).toEqual([
+    "direct-alpha",
+  ]);
+  expect(
+    await selected("combined", [
+      "--case-id",
+      "direct-alpha",
+      "--case-id",
+      "direct-alpha-claude",
+      "--case",
+      "beta",
+    ]),
+  ).toEqual(["direct-alpha", "direct-alpha-claude", "direct-beta"]);
+  const unknown = await invoke(root, [
+    ...base(join(root, "unknown")),
+    "--case-id",
+    "direct-alph",
+    "--",
+    ...nativeArgs(binary, credential),
+  ]);
+  expect(unknown.code, unknown.stderr + unknown.stdout).toBe(64);
+  expect(unknown.stderr).toContain("unknown case ID: direct-alph");
+}, 60_000);
+
 test("direct caller rejects forwarded overrides and unsupported legacy policies", async () => {
   const { root, binary, credential } = await fixture();
   const base = [

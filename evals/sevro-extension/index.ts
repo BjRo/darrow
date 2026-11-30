@@ -2484,11 +2484,14 @@ export async function selectCaseIds(root: string, filters: string[]) {
 }
 
 type RunOwnership = { skill?: string; plugin?: string };
+/** Ownership selectors plus exact case IDs, which combine with substring filters. */
+type RunSelectors = RunOwnership & { caseIds?: string[] };
 
-function validateRunSelectors(filters: string[], ownership: RunOwnership) {
+function validateRunSelectors(filters: string[], selectors: RunSelectors) {
   if (
     filters.some((filter) => !filter.trim()) ||
-    Object.values(ownership).some(
+    (selectors.caseIds ?? []).some((id) => !id.trim()) ||
+    [selectors.skill, selectors.plugin].some(
       (value) => value !== undefined && !value.trim(),
     )
   )
@@ -2523,8 +2526,24 @@ function excludesHost(value: RecordValue, host: string | undefined) {
   return hostIds !== null && !hostIds.includes(`sevro.host.${host}`);
 }
 
-function matchesFilters(id: string, filters: string[]) {
-  return !filters.length || filters.some((filter) => id.includes(filter));
+function matchesSelectors(id: string, filters: string[], caseIds: string[]) {
+  if (!filters.length && !caseIds.length) return true;
+  return caseIds.includes(id) || filters.some((filter) => id.includes(filter));
+}
+
+function requireExactCaseIds(
+  caseIds: string[],
+  found: Map<string, string | null>,
+  host: string | undefined,
+) {
+  for (const id of caseIds) {
+    if (!found.has(id)) throw new Error(`unknown case ID: ${id}`);
+    const excluded = found.get(id);
+    if (excluded === "ownership")
+      throw new Error(`case ID ${id} is outside the selected skill or plugin`);
+    if (excluded === "host")
+      throw new Error(`case ID ${id} does not support the ${host} harness`);
+  }
 }
 
 function declaredCaseRoute(value: RecordValue, host: string | undefined) {
@@ -2533,16 +2552,32 @@ function declaredCaseRoute(value: RecordValue, host: string | undefined) {
     : undefined;
 }
 
-/** Select cases for a host and collect their declared default candidate routes. */
+/** Classify why a case is ineligible for the run, or null when eligible. */
+function runExclusion(
+  entry: { value: unknown; source: string },
+  selectors: RunSelectors,
+  host: string | undefined,
+) {
+  if (!matchesRunOwnership(entry.source, selectors)) return "ownership";
+  return excludesHost(record(entry.value, "case"), host) ? "host" : null;
+}
+
+/**
+ * Select cases for a host and collect their declared default candidate routes.
+ * Substring filters and exact case IDs are combined; an exact ID must exist and
+ * be eligible for the ownership selectors and host.
+ */
 export async function selectRunCases(
   root: string,
   filters: string[],
-  ownership: RunOwnership,
+  selectors: RunSelectors,
   host?: string,
 ) {
-  validateRunSelectors(filters, ownership);
+  validateRunSelectors(filters, selectors);
+  const caseIds = selectors.caseIds ?? [];
   const projectRoot = await realpath(root);
   const ids = new Set<string>();
+  const exact = new Map<string, string | null>();
   const selected: string[] = [];
   const routes: Record<string, { model: string; effort: string }> = {};
   for (const entry of await caseEntries(projectRoot)) {
@@ -2550,14 +2585,62 @@ export async function selectRunCases(
     const id = string(value.id, "case ID");
     if (ids.has(id)) throw new Error(`duplicate case ID: ${id}`);
     ids.add(id);
-    if (!matchesRunOwnership(entry.source, ownership)) continue;
-    if (!matchesFilters(id, filters) || excludesHost(value, host)) continue;
+    const exclusion = runExclusion(entry, selectors, host);
+    if (caseIds.includes(id)) exact.set(id, exclusion);
+    if (exclusion || !matchesSelectors(id, filters, caseIds)) continue;
     selected.push(id);
     const route = declaredCaseRoute(value, host);
     if (route) routes[id] = route;
   }
+  requireExactCaseIds(caseIds, exact, host);
   if (!selected.length) throw new Error("No cases matched.");
   return { ids: selected.sort(), routes };
+}
+
+export type CaseInventoryEntry = {
+  id: string;
+  source: string;
+  skillDir: string | null;
+  pluginDir: string | null;
+  hosts: ("codex" | "claude")[];
+  composedPlugins: string[];
+};
+
+function pluginDirFor(path: string) {
+  return path.startsWith("plugins/")
+    ? path.split("/").slice(0, 3).join("/")
+    : null;
+}
+
+/** List canonical cases with ownership, eligible hosts and declared plugin composition. */
+export async function caseInventoryEntries(
+  root: string,
+): Promise<CaseInventoryEntry[]> {
+  const projectRoot = await realpath(root);
+  const ids = new Set<string>();
+  return (await caseEntries(projectRoot)).map(({ value, source }) => {
+    const selected = record(value, "case");
+    const id = string(selected.id, "case ID");
+    if (ids.has(id)) throw new Error(`duplicate case ID: ${id}`);
+    ids.add(id);
+    const skillDir = skillDirForSource(source);
+    const composed = [
+      ...additionalPluginPaths(selected.additional_plugins),
+      ...additionalSkillPaths(selected.additional_skills).map((path) =>
+        pluginDirFor(path)!,
+      ),
+    ];
+    return {
+      id,
+      source,
+      skillDir,
+      pluginDir: skillDir === null ? null : pluginDirFor(skillDir),
+      hosts: (["codex", "claude"] as const).filter(
+        (host) => !excludesHost(selected, host),
+      ),
+      composedPlugins: [...new Set(composed)],
+    };
+  });
 }
 
 /** Validate every canonical Darrow case against the current extension. */

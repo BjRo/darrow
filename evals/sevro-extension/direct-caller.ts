@@ -56,6 +56,7 @@ const directOptions = {
     default: CODEX_EVAL_ROLE_DEFAULTS.qualityJudge.effort,
   },
   case: { type: "string", multiple: true },
+  "case-id": { type: "string", multiple: true },
   trials: { type: "string", default: "5" },
   jobs: { type: "string", default: "3" },
   threshold: { type: "string", default: "0.8" },
@@ -152,6 +153,7 @@ function requestOptions(argv: string[]) {
     outputPath,
     humanReviewMinutes: reviewMinutes(values["human-review-minutes"]),
     filters: values.case ?? [],
+    caseIds: values["case-id"] ?? [],
   };
 }
 type Request = ReturnType<typeof requestOptions>;
@@ -299,6 +301,7 @@ export async function runSevroDirect(argv: string[]) {
       projectRoot: request.projectRoot,
       resultsRoot: request.resultsRoot,
       filters: request.filters,
+      caseIds: request.caseIds,
       skill: request.values.skill,
       plugin: request.values.plugin,
       caseRoutes: request.caseRoutes,
