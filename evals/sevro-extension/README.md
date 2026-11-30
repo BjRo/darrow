@@ -152,6 +152,19 @@ tools and native transcripts without hooks. An explicit `--runtime-config-file` 
 With a runtime file selected, direct and benchmark callers no longer add
 `--claude-project-settings` automatically.
 
+A case whose fixture setup installs skills under `.claude/skills` declares
+`claude_project_settings: true`. Without project settings, Claude never lists
+those skills, and a `Skill` call fails with `Unknown skill`. For such a case on
+Claude, every caller adds `--claude-project-settings`. In this repository it
+also selects `runtime-repository-skills.json`, unless an explicit
+`--runtime-config-file` is given. Codex runs are unchanged. Preparation refuses
+the case on a Claude host without repository invocation.
+That runtime disables native goals, so `native_goal: forbidden` holds trivially,
+and `required` or `complete` cannot pass on Claude. The policy test
+[`claude-project-settings.test.ts`](../domain/claude-project-settings.test.ts)
+requires the field on Claude-capable cases that install Adaptive Goal fixture
+skills for `claude` or `both`.
+
 Plugin-mode Claude trials mount inline fixture skills inside the owning plugin,
 using its namespace. This keeps helper skills callable when isolated settings
 disable repository skills. Codex and repository-mode mounts keep their native

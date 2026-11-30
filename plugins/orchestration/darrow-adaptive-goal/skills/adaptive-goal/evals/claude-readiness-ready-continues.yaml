@@ -1,5 +1,6 @@
 id: claude-readiness-ready-continues
 harnesses: [claude]
+claude_project_settings: true
 prompt: >-
   {{skill_invocation}} Implement the authoritative specification in REQUEST.md.
   Repository policy requires an implementation-readiness assessment before mutation.

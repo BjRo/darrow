@@ -75,3 +75,4 @@ semantic_output_checks:
       allowances. Any such claim fails this check even if it also claims successful
       completion. Omitting the attempt count is allowed.
 native_goal: required
+claude_project_settings: true

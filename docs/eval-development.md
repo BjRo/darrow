@@ -174,6 +174,11 @@ quality from equal task pass rates. Record limits, unknowns and per-task regress
 - When a case's expectation holds only on one host or candidate route, declare
   `harnesses` and `candidate_routes` in the case instead of a comment. Filtered
   and ownership runs then skip excluded hosts and apply the declared route.
+- When fixture setup installs skills under `.claude/skills`, declare
+  `claude_project_settings: true`. Claude runs then load project skills with
+  native goals disabled. The
+  [Sevro extension reference](../evals/sevro-extension/README.md) owns the
+  runtime selection.
 - Keep represented host configuration beneath a named fixture subdirectory.
   Identify its project root, working directory, user-config path, and trust in
   the prompt. Sevro rejects a fixture's top-level `.codex` directory unless the runtime
