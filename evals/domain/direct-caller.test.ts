@@ -273,7 +273,7 @@ test("direct Claude caller gives project-settings cases repository skills", asyn
   const selection = JSON.parse(
     await readFile(join(output, "selection-run.json"), "utf8"),
   );
-  expect(selection.runs[0].exitCode, selection.runs[0].stderr).toBe(0);
+  expect(selection.runs[0].exitCode, String(selection.runs[0].stderr)).toBe(0);
   expect(selection.runs[0].result.execution.status).toBe("not_run");
 }, 30000);
 
