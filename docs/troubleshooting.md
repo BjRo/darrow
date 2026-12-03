@@ -80,6 +80,13 @@ depth separately and reports whether the installed version supports each
 control. Follow the source-specific guidance in the result and start a fresh
 host session after changing configuration yourself.
 
+## Artificer labels are missing
+
+Artificer automations expect the `artificer:ready` and `artificer:claimed`
+labels in the target repository. Check which labels exist with
+`gh label list`, and create a missing label with `gh label create <name>`.
+Do not edit credentials or workflow files as a speculative fix.
+
 ## Two sources disagree
 
 Cite both paths and the concrete claims. Applicable repository instructions and
