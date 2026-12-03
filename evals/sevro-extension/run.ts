@@ -9,7 +9,10 @@ import {
   resolveCorpusSource,
   type ResolvedCorpusSource,
 } from "../corpus/orchestration/source";
-import { selectedCaseFixture } from "./index";
+import {
+  selectedCaseClaudeProjectSettings,
+  selectedCaseFixture,
+} from "./index";
 import { sevroCommand, sevroEnvironment } from "./sevro-command";
 import {
   benchmarkConditionOptions,
@@ -18,6 +21,7 @@ import {
 import { skillOverrideOptions } from "./skill-mount";
 import { runBenchmarkPolicy } from "./benchmark-policy";
 import { optionValue } from "./suite-routes";
+import { repositorySkillRuntimeFile } from "./uv-seed-cache";
 
 const repositoryRoot = resolve(import.meta.dir, "../..");
 const extension = join(import.meta.dir, "index.ts");
@@ -48,6 +52,7 @@ const sourceFiles = [
   join(import.meta.dir, "benchmark-policy.ts"),
   join(import.meta.dir, "benchmark-owner.ts"),
   join(import.meta.dir, "sevro-command.ts"),
+  join(import.meta.dir, "uv-seed-cache.ts"),
   join(repositoryRoot, "evals/corpus/orchestration/source.ts"),
   join(repositoryRoot, "package.json"),
   join(repositoryRoot, "bun.lock"),
@@ -93,6 +98,36 @@ function repositoryEntrypoint(projectRoot: string, forwarded: string[]) {
   return runtime.hooks?.nativeGoal === true
     ? ["--codex-entrypoint", "app-server"]
     : [];
+}
+
+/**
+ * Give a Claude case that installs project skills Claude project settings. In
+ * this repository they need the hook-free runtime, because the root `sevro.json`
+ * enables native-goal hooks. An explicit runtime file still takes precedence.
+ */
+export async function claudeProjectSettingsArgs(
+  projectRoot: string,
+  caseId: string,
+  forwarded: string[],
+): Promise<string[]> {
+  if (
+    optionValue(forwarded, "--host") !== "claude" ||
+    !(await selectedCaseClaudeProjectSettings({
+      projectRoot: pathToFileURL(projectRoot).href,
+      selectors: { caseIds: [caseId] },
+    }))
+  )
+    return [];
+  const runtime =
+    optionValue(forwarded, "--runtime-config-file") === null
+      ? repositorySkillRuntimeFile(projectRoot)
+      : undefined;
+  return [
+    ...(runtime ? ["--runtime-config-file", runtime] : []),
+    ...(forwarded.includes("--claude-project-settings")
+      ? []
+      : ["--claude-project-settings"]),
+  ];
 }
 
 function sevroArgs(options: {
@@ -346,12 +381,20 @@ if (import.meta.main) {
         selected.resultsRoot,
         selected.corpusManifest,
       );
-      const child = Bun.spawn([...selected.command, ...sourceArgs], {
-        env: sevroEnvironment(),
-        stdout: "inherit",
-        stderr: "inherit",
-        stdin: "inherit",
-      });
+      const projectSettingsArgs = await claudeProjectSettingsArgs(
+        selected.projectRoot,
+        selected.caseId,
+        runOptions(argv).forwarded,
+      );
+      const child = Bun.spawn(
+        [...selected.command, ...projectSettingsArgs, ...sourceArgs],
+        {
+          env: sevroEnvironment(),
+          stdout: "inherit",
+          stderr: "inherit",
+          stdin: "inherit",
+        },
+      );
       const forwardInterrupt = () => child.kill("SIGINT");
       const forwardTerminate = () => child.kill("SIGTERM");
       process.on("SIGINT", forwardInterrupt);

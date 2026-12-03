@@ -4,6 +4,7 @@ id: goal-placement-repair-reuse-claude
 # Sevro 1.1.1 permits SendMessage for retained-agent repair. This case still
 # requires a native Claude trial to establish the observed repair behavior.
 harnesses: [claude]
+claude_project_settings: true
 activation: positive
 mount_plugin_skills: true
 candidate_routes:

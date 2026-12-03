@@ -2,6 +2,7 @@ id: goal-review-high-selected-claude
 # Claude evals run without project settings, so the fixture provider under
 # .claude/skills is not catalog-advertised; the prompt names its path instead.
 harnesses: [claude]
+claude_project_settings: true
 prompt: >-
   Use {{skill_invocation}} to change the exported sessionCookieOptions in auth-config.js so
   sameSite is exactly "strict" instead of "lax". This security boundary has high

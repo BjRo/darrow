@@ -238,6 +238,45 @@ printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"
   expect(selection.runs[0].result.execution.status).toBe("completed");
 }, 30000);
 
+test("direct Claude caller gives project-settings cases repository skills", async () => {
+  const { root, binary, credential, output } = await fixture();
+  // A project runtime file stops the caller's own project-settings default.
+  await writeFile(
+    join(root, "sevro.json"),
+    JSON.stringify({ format: "sevro.runtime.v1" }),
+  );
+  const caseFile = join(
+    root,
+    "evals/experiments/example/cases/direct-alpha.yaml",
+  );
+  const definition = JSON.parse(await readFile(caseFile, "utf8"));
+  definition.claude_project_settings = true;
+  await writeFile(caseFile, JSON.stringify(definition));
+  const run = await invoke(root, [
+    "--project-root",
+    root,
+    "--results-root",
+    output,
+    "--harness",
+    "claude",
+    "--owner-evaluation",
+    "passive",
+    "--case",
+    "alpha",
+    "--trials",
+    "1",
+    "--dry",
+    "--",
+    ...nativeArgs(binary, credential),
+  ]);
+  expect(run.code, run.stderr + run.stdout).toBe(0);
+  const selection = JSON.parse(
+    await readFile(join(output, "selection-run.json"), "utf8"),
+  );
+  expect(selection.runs[0].exitCode, String(selection.runs[0].stderr)).toBe(0);
+  expect(selection.runs[0].result.execution.status).toBe("not_run");
+}, 30000);
+
 test("direct caller retains supplied review minutes as an annotation", async () => {
   const { root, binary, credential } = await fixture();
   const results = await realpath(

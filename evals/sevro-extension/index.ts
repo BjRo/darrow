@@ -850,6 +850,7 @@ const CASE_FIELDS = [
   "follow_up_prompt",
   "harnesses",
   "candidate_routes",
+  "claude_project_settings",
   "fixture",
   "checks",
   "expect_head_change",
@@ -879,6 +880,16 @@ function caseHostIds(value: unknown): string[] | null {
   )
     throw new Error("case harnesses must be unique supported host names");
   return value.map((name) => `sevro.host.${name}`);
+}
+
+/** Cases whose setup installs `.claude/skills` need Claude project settings. */
+function caseClaudeProjectSettings(value: unknown, hostIds: string[] | null) {
+  if (value === undefined) return false;
+  if (value !== true)
+    throw new Error("claude_project_settings must be true when present");
+  if (hostIds && !hostIds.includes("sevro.host.claude"))
+    throw new Error("claude_project_settings requires the Claude harness");
+  return true;
 }
 
 const TRANSCRIPT_EVIDENCE = new Map([
@@ -1230,6 +1241,9 @@ function caseFacts(
   caseCandidateRoutes(selected.candidate_routes);
   return {
     ...(hostIds ? { hostIds } : {}),
+    ...(caseClaudeProjectSettings(selected.claude_project_settings, hostIds)
+      ? { claudeProjectSettings: true }
+      : {}),
     source,
     ...caseActivation(selected, skillDirForSource(source), mountPluginSkills),
     checkNames: checkNames(selected),
@@ -2327,6 +2341,22 @@ function requireCaseHost(hostIds: unknown, hostValue: unknown): void {
     throw new Error("selected case excludes the candidate host");
 }
 
+function requireClaudeProjectSettings(
+  details: RecordValue,
+  hostValue: unknown,
+) {
+  if (details.claudeProjectSettings !== true) return;
+  const host = record(hostValue, "candidate host");
+  if (host.id !== "sevro.host.claude") return;
+  if (
+    !Array.isArray(host.capabilities) ||
+    !host.capabilities.includes("sevro.claude.repository-invocation")
+  )
+    throw new Error(
+      "claude_project_settings cases require --claude-project-settings",
+    );
+}
+
 function requireNativeEvidence(details: RecordValue, hostValue: unknown) {
   const checks = ((details.transcriptChecks ?? []) as RecordValue[]).filter(
     (check) => !NATIVE_TRANSCRIPT_KINDS.has(String(check.kind)),
@@ -2385,6 +2415,7 @@ async function prepareCase(params: RecordValue) {
   const details = record(data["darrow.case"], "Darrow case data");
   requireMountConfiguration(details, params.configuration);
   requireCaseHost(details.hostIds, params.host);
+  requireClaudeProjectSettings(details, params.host);
   requireBenchmarkOwnerHost(details, params.host);
   const omitSkills = withoutSkill(params.configuration);
   if (omitSkills && details.invocation !== undefined)
@@ -2698,6 +2729,15 @@ async function selectedCase(params: RecordValue) {
         : "selected case ID was not found",
     );
   return { ...matches[0]!, root };
+}
+
+/** Whether the selected case declares that Claude must load project skills. */
+export async function selectedCaseClaudeProjectSettings(params: RecordValue) {
+  const selected = caseDefinition((await selectedCase(params)).value);
+  return caseClaudeProjectSettings(
+    selected.claude_project_settings,
+    caseHostIds(selected.harnesses),
+  );
 }
 
 export async function selectedCaseFixture(params: RecordValue) {
