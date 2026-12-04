@@ -11,7 +11,7 @@
 # "- name:". They replace the template's marked toolchain block.
 # --keep-toolchain, with --replace, copies the toolchain block of the existing
 # workflow unchanged. Without either option the block keeps its commented
-# example.
+# example. --replace always keeps the existing ARTIFICER_TRANSCRIPT_DAYS.
 #
 # Exit codes: 0 written, 1 refused (existing file, no workflow or toolchain
 # block to keep, no repository, template mismatch), 2 invalid input.
@@ -150,6 +150,13 @@ fi
 template="$(cd "$(dirname "$0")/.." && pwd -P)/assets/artificer.yml"
 [ -r "$template" ] || refuse "cannot read the bundled template: $template"
 
+# A replaced workflow keeps its transcript retention, a choice about what the
+# repository publishes. Anything but a whole number falls back to the template.
+days=
+if [ -f "$workflow" ]; then
+  days=$(sed -n 's/^      ARTIFICER_TRANSCRIPT_DAYS: "\{0,1\}\([0-9][0-9]*\)"\{0,1\} *$/\1/p' "$workflow" | head -n 1)
+fi
+
 mkdir -p "$top/.github/workflows"
 tmp=$(mktemp "$top/.github/workflows/.artificer.yml.XXXXXX")
 kept=
@@ -169,9 +176,13 @@ if [ "$keep" -eq 1 ]; then
 fi
 
 # Values travel through the environment because awk -v rewrites backslashes.
-if ! R_RECIPE=$recipe R_MARKETPLACES=$marketplaces R_PLUGINS=$plugins R_TOOLCHAIN=$toolchain R_KEPT=$kept awk '
-  BEGIN { n = split(ENVIRON["R_PLUGINS"], plugin, " "); tc = ENVIRON["R_TOOLCHAIN"]; kept = ENVIRON["R_KEPT"] }
+if ! R_RECIPE=$recipe R_MARKETPLACES=$marketplaces R_PLUGINS=$plugins R_TOOLCHAIN=$toolchain R_KEPT=$kept R_DAYS=$days awk '
+  BEGIN { n = split(ENVIRON["R_PLUGINS"], plugin, " "); tc = ENVIRON["R_TOOLCHAIN"]; kept = ENVIRON["R_KEPT"]; days = ENVIRON["R_DAYS"] }
   /^      ARTIFICER_RECIPE: / { print "      ARTIFICER_RECIPE: " ENVIRON["R_RECIPE"]; r++; next }
+  /^      ARTIFICER_TRANSCRIPT_DAYS: / {
+    if (days != "") print "      ARTIFICER_TRANSCRIPT_DAYS: \"" days "\""; else print
+    d++; next
+  }
   /^      ARTIFICER_MARKETPLACES: / { print "      ARTIFICER_MARKETPLACES: " ENVIRON["R_MARKETPLACES"]; m++; next }
   /^      ARTIFICER_PLUGINS: >-$/ {
     print
@@ -200,7 +211,7 @@ if ! R_RECIPE=$recipe R_MARKETPLACES=$marketplaces R_PLUGINS=$plugins R_TOOLCHAI
   /^      # <<< artificer toolchain <<<$/ { skip = 0; e++; print; next }
   skip { next }
   { print }
-  END { if (r != 1 || m != 1 || p != 1 || s != 1 || e != 1) exit 3 }
+  END { if (r != 1 || m != 1 || p != 1 || d != 1 || s != 1 || e != 1) exit 3 }
 ' "$template" >"$tmp"; then
   refuse "the bundled template lacks the expected values or toolchain markers: $template"
 fi
