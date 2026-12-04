@@ -1,0 +1,254 @@
+# Artificer: deliver an issue labelled artificer:ready as a pull request.
+#
+# setup-artificer writes this file. Review the values under `env` and the
+# toolchain block before you commit it. To retry a failed run, apply
+# artificer:ready again. Triage access to the repository controls who can.
+#
+# Repository secrets:
+#   ARTIFICER_GITHUB_TOKEN   fine-grained PAT for this repository with contents,
+#                            pull requests and issues write access
+#   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token`; only the agent step's
+#                            `t3 serve` receives it
+#
+# Only the agent step knows the harness. Every other step stays harness-neutral.
+name: Artificer
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  deliver:
+    if: github.event.label.name == 'artificer:ready'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    concurrency:
+      group: artificer-issue-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    env:
+      # Artificer values. setup-artificer writes them; edit them to change the run.
+      # The workflow appends the issue URL to the recipe invocation.
+      ARTIFICER_RECIPE: /darrow-ticket-to-pr:ticket-to-pr
+      ARTIFICER_PROVIDER: claudeAgent
+      ARTIFICER_MODEL: claude-opus-5-5
+      # Marketplace sources to add, separated by spaces. `.` is this checkout.
+      ARTIFICER_MARKETPLACES: BjRo/darrow
+      # Plugins to install as name@marketplace, separated by spaces.
+      ARTIFICER_PLUGINS: >-
+        darrow-ticket-to-pr@darrow
+        darrow-adaptive-goal@darrow
+        darrow-readiness-gate@darrow
+        darrow-review@darrow
+        darrow-git@darrow
+        darrow-pstack@darrow
+        darrow-matt-pocock@darrow
+      # Exact versions of T3 and the harness CLI.
+      ARTIFICER_CLI_PACKAGES: t3@0.1.13 @anthropic-ai/claude-code@2.1.335
+      ISSUE_URL: ${{ github.event.issue.html_url }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      DO_NOT_TRACK: "1"
+    steps:
+      - name: Claim the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue edit "$ISSUE_URL" --remove-label artificer:ready --add-label artificer:claimed
+          gh issue comment "$ISSUE_URL" --body "Artificer started: $RUN_URL"
+
+      - name: Check out with the Artificer token
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+
+      - name: Configure Git identity from the token owner
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+        run: |
+          login=$(gh api user --jq .login)
+          id=$(gh api user --jq .id)
+          git config --global user.name "$(gh api user --jq '.name // .login')"
+          git config --global user.email "${id}+${login}@users.noreply.github.com"
+          echo "Token owner: $login"
+
+      # >>> artificer toolchain >>>
+      # setup-artificer writes the repository's official setup actions here, with
+      # dependency caching, so the agent finds its tools installed. Example:
+      #
+      # - name: Set up Node.js
+      #   uses: actions/setup-node@v4
+      #   with:
+      #     node-version-file: .nvmrc
+      #     cache: npm
+      # <<< artificer toolchain <<<
+
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: artificer-npm-${{ runner.os }}-${{ env.ARTIFICER_CLI_PACKAGES }}
+
+      - name: Install the CLIs
+        run: |
+          # shellcheck disable=SC2086 # the package list splits on spaces
+          npm install --global --no-audit --no-fund $ARTIFICER_CLI_PACKAGES
+          t3 --version
+          echo "T3_BASE=$RUNNER_TEMP/t3" >> "$GITHUB_ENV"
+          echo "ARTIFICER_DIR=$RUNNER_TEMP/artificer" >> "$GITHUB_ENV"
+
+      - name: Write the result schema
+        run: |
+          mkdir -p "$ARTIFICER_DIR"
+          cat > "$ARTIFICER_DIR/schema.json" <<'EOF'
+          {
+            "type": "object",
+            "properties": {
+              "status": { "type": "string", "enum": ["delivered", "blocked", "failed"] },
+              "prUrl": { "type": ["string", "null"] },
+              "blocker": { "type": ["string", "null"] }
+            },
+            "required": ["status", "prUrl", "blocker"],
+            "additionalProperties": false
+          }
+          EOF
+
+      - name: Run the recipe (agent step)
+        id: agent
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          # The only harness-specific step. Keep the login token for t3 serve.
+          oauth_token=$CLAUDE_CODE_OAUTH_TOKEN
+          unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
+
+          for source in $ARTIFICER_MARKETPLACES; do
+            case $source in
+              . | ./*) source="$GITHUB_WORKSPACE${source#.}" ;;
+            esac
+            claude plugin marketplace add "$source"
+          done
+          for plugin in $ARTIFICER_PLUGINS; do
+            claude plugin install "$plugin"
+          done
+          claude plugin list
+
+          # stdout carries a one-time pairing token: keep it out of the job log.
+          CLAUDE_CODE_OAUTH_TOKEN="$oauth_token" nohup t3 serve --base-dir "$T3_BASE" --port 3773 --no-browser "$GITHUB_WORKSPACE" \
+            > "$ARTIFICER_DIR/t3-serve.log" 2>&1 &
+          unset oauth_token
+          for _ in $(seq 1 60); do
+            [ -f "$T3_BASE/userdata/server-runtime.json" ] && break
+            sleep 1
+          done
+          test -f "$T3_BASE/userdata/server-runtime.json"
+          t3 project add "$GITHUB_WORKSPACE" --base-dir "$T3_BASE" --title Artificer
+
+          set +e
+          t3 thread start . "$ARTIFICER_RECIPE $ISSUE_URL" --base-dir "$T3_BASE" \
+            --provider "$ARTIFICER_PROVIDER" --model "$ARTIFICER_MODEL" \
+            --wait --json --output-schema "$ARTIFICER_DIR/schema.json" > "$ARTIFICER_DIR/start.json"
+          code=$?
+          set -e
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "t3 thread start exited $code"
+
+      - name: Wait for required CI
+        id: ci
+        if: steps.agent.outputs.exit_code == '0'
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+        run: |
+          if jq -e '.output != null' "$ARTIFICER_DIR/start.json" > /dev/null; then
+            echo "The agent returned its result."
+            exit 0
+          fi
+
+          thread=$(jq -r '.threadId // empty' "$ARTIFICER_DIR/start.json")
+          branch=$(git branch --show-current)
+          pr=$(gh pr view "$branch" --json url --jq .url) || pr=
+          if [ -z "$thread" ] || [ -z "$pr" ]; then
+            echo "the agent returned no result and no pull request was found for branch ${branch:-unknown}" > "$ARTIFICER_DIR/reason"
+            cat "$ARTIFICER_DIR/reason" >&2
+            exit 1
+          fi
+          sha=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
+
+          # Required checks can take a moment to appear after the push.
+          for _ in $(seq 1 30); do
+            if checks=$(gh pr checks "$pr" --required 2>&1); then break; fi
+            case $checks in
+              *"no required checks reported"* | *"no checks reported"*) sleep 10 ;;
+              *) break ;;
+            esac
+          done
+
+          set +e
+          gh pr checks "$pr" --watch --required
+          checks_exit=$?
+          set -e
+          if [ "$checks_exit" -eq 0 ]; then result=passed; else result="failed (gh pr checks exited $checks_exit)"; fi
+
+          set +e
+          t3 thread send "$thread" "Required CI on $sha: $result. Submit the final result." --base-dir "$T3_BASE" \
+            --wait --json --output-schema "$ARTIFICER_DIR/schema.json" > "$ARTIFICER_DIR/follow-up.json"
+          code=$?
+          set -e
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "t3 thread send exited $code"
+
+      - name: Report the result
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+          AGENT_EXIT: ${{ steps.agent.outputs.exit_code }}
+          FOLLOW_UP_EXIT: ${{ steps.ci.outputs.exit_code }}
+        run: |
+          dir=${ARTIFICER_DIR:-/nonexistent}
+          result=$dir/start.json
+          exit_code=$AGENT_EXIT
+          if [ -n "$FOLLOW_UP_EXIT" ]; then
+            result=$dir/follow-up.json
+            exit_code=$FOLLOW_UP_EXIT
+          fi
+          output=$(jq -c '.output // empty' "$result" 2> /dev/null) || output=
+          status=$(jq -r '.status // empty' <<< "$output")
+          pr_url=$(jq -r '.prUrl // empty' <<< "$output")
+          blocker=$(jq -r '.blocker // empty' <<< "$output")
+
+          reason=
+          if [ -s "$dir/reason" ]; then
+            reason=$(cat "$dir/reason")
+          elif [ "$JOB_STATUS" != success ]; then
+            reason="the job ended with status $JOB_STATUS before a result"
+          elif [ "$exit_code" = 1 ]; then
+            reason="the agent run failed (exit 1)"
+          elif [ "$exit_code" = 2 ]; then
+            reason="the agent is waiting for an answer (exit 2)"
+          elif [ "$exit_code" != 0 ]; then
+            reason="the agent run exited ${exit_code:-without a code}"
+          elif [ -z "$output" ]; then
+            reason="the agent returned no result"
+          elif [ "$status" != delivered ]; then
+            reason="the agent reported $status${blocker:+: $blocker}"
+          elif [ -z "$pr_url" ]; then
+            reason="the agent reported no pull request"
+          fi
+
+          if [ -z "$reason" ]; then
+            gh issue comment "$ISSUE_URL" --body "Artificer delivered $pr_url (result: $status). Run: $RUN_URL"
+            exit 0
+          fi
+
+          # Failure always releases the claim. Before a human applies
+          # artificer:ready again, they reconcile any pull request named here.
+          body="Artificer failed: $reason."
+          [ -n "$pr_url" ] && body="$body Pull request: $pr_url."
+          gh issue comment "$ISSUE_URL" --body "$body Run: $RUN_URL"
+          gh issue edit "$ISSUE_URL" --remove-label artificer:claimed || echo "::warning::Could not remove artificer:claimed"
+          exit 1

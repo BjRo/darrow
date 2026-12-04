@@ -1,0 +1,14 @@
+{
+  "name": "darrow-automations-github",
+  "version": "0.1.0",
+  "description": "Set up Darrow's GitHub Actions automations, starting with Artificer.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Darrow -> GitHub Automations",
+    "shortDescription": "Set up Darrow automations on GitHub Actions",
+    "longDescription": "Install Darrow's GitHub Actions automations into a repository. Artificer delivers an issue labelled artificer:ready as a pull request.",
+    "developerName": "Björn Rochel",
+    "category": "Productivity",
+    "capabilities": ["Interactive", "Read", "Write"]
+  }
+}
