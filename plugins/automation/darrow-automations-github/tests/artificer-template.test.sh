@@ -80,6 +80,10 @@ reset_fixture() {
   export STUB_LIST='[{"threadId":"t9"},{"threadId":"t1"}]'
   export STUB_SHOW='{"thread":{"status":"running","itemCount":3},"messages":[]}'
   export SHOW_COUNT="$work/show-count" STUB_KILL_PIDFILE=
+  export STUB_STOP_AFTER=2 STUB_SHOW_DIR='' STUB_CLOCK_STEP=''
+  export CLOCK_FILE="$work/clock"
+  unset ARTIFICER_QUIET_SECONDS
+  rm -f "$CLOCK_FILE" "$CLOCK_FILE.count"
   rm -f "$SHOW_COUNT"
   export GITHUB_STEP_SUMMARY="$work/github/summary" ARTIFICER_TRANSCRIPT_DAYS=0
   : >"$GITHUB_STEP_SUMMARY"
@@ -124,8 +128,13 @@ case "$1 $2" in
     # From the watcher's second poll on, end the process it watches.
     count=$(($(cat "$SHOW_COUNT" 2>/dev/null || echo 0) + 1))
     echo "$count" >"$SHOW_COUNT"
-    if [[ -n "$STUB_KILL_PIDFILE" && $count -ge 2 ]]; then kill "$(cat "$STUB_KILL_PIDFILE")" 2>/dev/null; fi
-    if [[ "$2" == list ]]; then echo "$STUB_LIST"; else echo "$STUB_SHOW"; fi
+    if [[ -n "$STUB_KILL_PIDFILE" && $count -ge $STUB_STOP_AFTER ]]; then
+      kill "$(cat "$STUB_KILL_PIDFILE")" 2>/dev/null
+      /bin/sleep 0.05
+    fi
+    if [[ "$2" == list ]]; then echo "$STUB_LIST"
+    elif [[ -n "$STUB_SHOW_DIR" && -f "$STUB_SHOW_DIR/$count.json" ]]; then cat "$STUB_SHOW_DIR/$count.json"
+    else echo "$STUB_SHOW"; fi
     exit 0 ;;
 esac
 echo "$STUB_FOLLOW_UP"
@@ -138,6 +147,19 @@ printf 'git %s\n' "$*" >>"$CALLS"
 exit 0
 EOF
   printf '#!/bin/sh\nexit 0\n' >"$work/bin/sleep"
+  cat >"$work/bin/date" <<'EOF'
+#!/usr/bin/env bash
+if [[ -z "$STUB_CLOCK_STEP" ]]; then exec /bin/date "$@"; fi
+if [[ "$*" == *+%s* ]]; then
+  count=$(cat "$CLOCK_FILE.count" 2>/dev/null || echo 0)
+  echo $((count * STUB_CLOCK_STEP)) >"$CLOCK_FILE"
+  echo $((count + 1)) >"$CLOCK_FILE.count"
+  cat "$CLOCK_FILE"
+else
+  seconds=$(cat "$CLOCK_FILE" 2>/dev/null || echo 0)
+  printf '%02d:%02d:%02d\n' $((17 + (1980 + seconds) / 3600)) $(((1980 + seconds) / 60 % 60)) $((seconds % 60))
+fi
+EOF
   printf '#!/bin/sh\nprintf "sudo %%s\\n" "$*" >>"$CALLS"\n' >"$work/bin/sudo"
   chmod +x "$work/bin/"*
 }
@@ -363,29 +385,92 @@ watch
 check "watcher exits 0" 0 "$code"
 out=$(cat "$work/stdout")
 contains "watcher finds the project's newest thread" "watching thread t9" "$out"
-contains "watcher prints the user message" $'--- user\n/recipe issue 7' "$out"
-contains "watcher prints the assistant message" $'--- assistant\nReading the issue.' "$out"
-check "watcher prints each message once" 1 "$(grep -c '^--- assistant$' "$work/stdout")"
+contains "watcher prints the initial prompt" '[artificer] prompt: /recipe issue 7' "$out"
+check "watcher prints each message once" 1 "$(grep -c '│ Reading the issue.' "$work/stdout")"
+lacks "watcher omits role headers" '--- assistant' "$out"
 contains "watcher prints the thread status" "running, 12 items" "$out"
 shows=$(grep -c 'thread show t9' "$CALLS")
 if ((shows >= 2)); then pass "watcher polls while the process runs and once after"; else fail "watcher polls while the process runs and once after ($shows shows)"; fi
-stop_line=$(grep -m1 '^::stop-commands::' "$work/stdout")
-token=${stop_line#::stop-commands::}
-if [[ ${#token} -ge 32 ]]; then pass "watcher stops workflow commands with a random token"; else fail "watcher stops workflow commands with a random token ($stop_line)"; fi
-contains "agent text prints between stop and resume" $'::warning::injected\n::'"$token"'::' "$out"
+lacks "watcher prints no stop command" '::stop-commands::' "$out"
+contains "watcher prefixes command-like agent text" '         │ ::warning::injected' "$out"
+check "stable status prints at start and end only" 2 "$(grep -c ' · running, 12 items' "$work/stdout")"
 
 reset_fixture
 export STUB_LIST='[]'
 watch
 check "watcher without a thread exits 0" 0 "$code"
 contains "watcher reports that it waits for the thread" "waiting for the thread" "$(cat "$work/stdout")"
+check "waiting prints once across polls" 1 "$(grep -c 'waiting for the thread' "$work/stdout")"
+contains "missing thread still gets a final status" ' · thread unavailable' "$(tail -1 "$work/stdout")"
 lacks "watcher shows no thread before one exists" "thread show" "$(cat "$CALLS")"
+
+reset_fixture
+export STUB_CLOCK_STEP=60 STUB_STOP_AFTER=7
+watch t1
+out=$(cat "$work/stdout")
+contains "default quiet threshold reports after five minutes" '17:38:00 · still running, no new messages for 5 min (3 items)' "$out"
+check "quiet status does not flood subsequent polls" 1 "$(grep -c 'still running' "$work/stdout")"
+check "final poll always prints status" '17:40:00 · running, 3 items' "$(tail -1 "$work/stdout")"
+
+reset_fixture
+export STUB_CLOCK_STEP=10 STUB_STOP_AFTER=6 ARTIFICER_QUIET_SECONDS=20
+export STUB_SHOW_DIR="$work/polls"
+mkdir -p "$STUB_SHOW_DIR"
+printf '%s\n' "$STUB_SHOW" >"$STUB_SHOW_DIR/1.json"
+printf '%s\n' "$STUB_SHOW" >"$STUB_SHOW_DIR/3.json"
+printf '%s\n' '{"thread":{"status":"running","itemCount":4},"messages":[{"role":"assistant","text":"new progress"}]}' >"$STUB_SHOW_DIR/2.json"
+export STUB_SHOW='{"thread":{"status":"idle","itemCount":5},"messages":[]}'
+watch t1
+out=$(cat "$work/stdout")
+contains "status changes print immediately" '17:33:30 · idle, 5 items' "$out"
+lacks "a new message resets the quiet timer" '17:33:20 ·' "$out"
+contains "custom quiet interval applies after new messages" '17:33:50 · still idle, no new messages for 40 sec (5 items)' "$out"
+rm -rf "$STUB_SHOW_DIR"
 
 reset_fixture
 export STUB_SHOW='not json'
 watch t1
 check "watcher survives unreadable thread output" 0 "$code"
 contains "watcher with a thread id shows that thread" "t3 thread show t1" "$(cat "$CALLS")"
+
+reset_fixture
+export STUB_CLOCK_STEP=60 STUB_SHOW_DIR="$work/message-polls"
+mkdir -p "$STUB_SHOW_DIR"
+export STUB_SHOW='{"thread":{"status":"running","itemCount":2},"messages":[{"role":"user","text":"/recipe issue 7"},{"role":"assistant","text":"first\nsecond"}]}'
+jq '.messages += [{role:"assistant",text:"later"},{role:"user",text:"CI failed\n::warning::user"}]' <<<"$STUB_SHOW" >"$STUB_SHOW_DIR/2.json"
+watch t1
+out=$(cat "$work/stdout")
+contains "first message uses its first poll time" $'17:33:00 │ first\n         │ second' "$out"
+contains "new message uses the next poll time" '17:34:00 │ later' "$out"
+contains "later users have a timestamp and label" $'17:34:00 ▶ you: CI failed\n         │ ::warning::user' "$out"
+check "repeated polls print the prompt once" 1 "$(grep -cF '[artificer] prompt:' "$work/stdout")"
+rm -rf "$STUB_SHOW_DIR"
+export STUB_SHOW='{"thread":{"status":"running","itemCount":8},"messages":[{"role":"user","text":"follow-up turn"}]}'
+watch t1
+out=$(cat "$work/stdout")
+lacks "a follow-up watcher does not print another prompt" '[artificer] prompt:' "$out"
+contains "follow-up watcher labels later user input" '▶ you: follow-up turn' "$out"
+
+reset_fixture
+long=$(printf '%070000d' 0)
+STUB_SHOW=$(jq -cn --arg text $'start\n'"$long"$'\n\n ::warning::space\r::error::cr\nlast' \
+  '{thread:{status:"running",itemCount:1},messages:[{role:"assistant",text:$text}]}')
+watch t1
+out=$(cat "$work/stdout")
+contains "long message prints in full" "│ $long" "$out"
+contains "empty message lines are prefixed" $'         │ \n' "$out"
+contains "CR-separated commands are prefixed" $'         │  ::warning::space\n         │ ::error::cr\n         │ last' "$out"
+if awk '/::/ && $0 !~ /│/ { bad=1 } END { exit bad }' "$work/stdout"; then
+  pass "every command-like physical line has a safety prefix"
+else fail "a command-like physical line lacks its safety prefix"; fi
+
+for workflow in "$template" "$plugin/../../../.github/workflows/artificer.yml"; do
+  contains "quiet setting follows transcript days in $workflow" \
+    'ARTIFICER_QUIET_SECONDS: "300"' "$(sed -n '/ARTIFICER_TRANSCRIPT_DAYS:/{n;p;}' "$workflow")"
+done
+contains "README documents the quiet setting" 'ARTIFICER_QUIET_SECONDS' "$(cat "$plugin/README.md")"
+check "template and installed watcher match" "$(step_script "Write the thread watcher")" \
+  "$(template="$plugin/../../../.github/workflows/artificer.yml"; step_script "Write the thread watcher")"
 
 echo "evidence"
 order=$(step_names | grep -nxF -e "Wait for CI" -e "Collect the evidence" -e "Upload the transcripts" -e "Report the result" | cut -d: -f2 | paste -sd '|' -)
