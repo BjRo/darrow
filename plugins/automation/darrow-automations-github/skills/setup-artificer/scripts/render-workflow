@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Write .github/workflows/artificer.yml into the current Git repository from
+# the bundled template, with the given recipe, marketplaces, plugins and
+# toolchain steps. Commits nothing.
+#
+#   render-workflow --recipe <invocation> --marketplaces "<source>..." \
+#     --plugins "<name@marketplace>..." [--toolchain <steps-file>] [--replace]
+#
+# --toolchain names a file of workflow steps written at column 0, starting with
+# "- name:". They replace the template's marked toolchain block. Without it the
+# block keeps its commented example.
+#
+# Exit codes: 0 written, 1 refused (existing file, no repository, template
+# mismatch), 2 invalid input.
+set -euo pipefail
+
+usage() {
+  sed -n '2,15s/^# \{0,1\}//p' "$0"
+}
+invalid() {
+  echo "error: $*" >&2
+  exit 2
+}
+refuse() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+recipe='' marketplaces='' plugins='' toolchain='' replace=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --recipe | --marketplaces | --plugins | --toolchain)
+      [ $# -ge 2 ] || invalid "$1 needs a value"
+      case $1 in
+        --recipe) recipe=$2 ;;
+        --marketplaces) marketplaces=$2 ;;
+        --plugins) plugins=$2 ;;
+        --toolchain) toolchain=$2 ;;
+      esac
+      shift 2
+      ;;
+    --replace)
+      replace=1
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *) invalid "unknown option: $1" ;;
+  esac
+done
+
+# Split a list on whitespace without glob expansion and join it with single
+# spaces.
+normalize() {
+  local item joined=
+  set -f
+  # shellcheck disable=SC2086 # split on whitespace on purpose
+  for item in $1; do joined="$joined${joined:+ }$item"; done
+  set +f
+  printf '%s' "$joined"
+}
+marketplaces=$(normalize "$marketplaces")
+case $toolchain in
+  "" | /*) ;;
+  *) toolchain="$(pwd -P)/$toolchain" ;;
+esac
+plugins=$(normalize "$plugins")
+
+[ -n "$recipe" ] || invalid "--recipe is required"
+[ -n "$marketplaces" ] || invalid "--marketplaces is required"
+[ -n "$plugins" ] || invalid "--plugins is required"
+
+# Values land in YAML plain scalars, so allow only characters that cannot end
+# the scalar or start a comment, and no token that ends with a colon.
+recipe_pattern='^/[A-Za-z0-9._:/@=+-]+( [A-Za-z0-9._:/@=+-]+)*$'
+if ! [[ "$recipe" =~ $recipe_pattern ]] || [[ "$recipe" == *": "* || "$recipe" == *: ]]; then
+  invalid "invalid --recipe: '$recipe' (use a slash command such as /plugin:skill, with optional space-separated arguments)"
+fi
+
+marketplace_pattern='^[A-Za-z0-9._/][A-Za-z0-9._/@:+-]*$'
+set -f
+for source in $marketplaces; do
+  if ! [[ "$source" =~ $marketplace_pattern ]] || [[ "$source" == *: ]]; then
+    invalid "invalid marketplace: '$source' (use owner/repo, a Git URL or a path such as .)"
+  fi
+done
+plugin_pattern='^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$'
+for plugin in $plugins; do
+  [[ "$plugin" =~ $plugin_pattern ]] || invalid "invalid plugin: $plugin (use name@marketplace)"
+done
+set +f
+
+namespace_pattern='^/([A-Za-z0-9._-]+):'
+if [[ "$recipe" =~ $namespace_pattern ]]; then
+  needed=${BASH_REMATCH[1]}
+  case " $plugins" in
+    *" $needed@"*) ;;
+    *) invalid "the recipe needs plugin $needed; add $needed@<marketplace> to --plugins" ;;
+  esac
+fi
+
+if [ -n "$toolchain" ]; then
+  { [ -f "$toolchain" ] && [ -r "$toolchain" ]; } || invalid "cannot read toolchain file: $toolchain"
+  first=
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+      *$'\t'*) invalid "toolchain file contains a tab: $toolchain" ;;
+      *"artificer toolchain"*) invalid "toolchain file contains a marker line; give only the steps: $toolchain" ;;
+    esac
+    case $line in
+      *[!\ ]*) ;;
+      *) continue ;;
+    esac
+    if [ -z "$first" ]; then
+      first=$line
+      case $first in
+        "- "*) ;;
+        *) invalid "toolchain steps must start at column 0 with '- ': $toolchain" ;;
+      esac
+    fi
+    case $line in
+      "- "* | " "* | "#"*) ;;
+      *) invalid "toolchain steps must start at column 0 with '- ' and indent their keys: $toolchain" ;;
+    esac
+  done <"$toolchain"
+  [ -n "$first" ] || invalid "toolchain file is empty: $toolchain"
+fi
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "not inside a Git repository: $(pwd -P)"
+workflow="$top/.github/workflows/artificer.yml"
+if [ -e "$workflow" ] && [ "$replace" -ne 1 ]; then
+  refuse "$workflow exists; pass --replace to overwrite it"
+fi
+
+template="$(cd "$(dirname "$0")/.." && pwd -P)/assets/artificer.yml"
+[ -r "$template" ] || refuse "cannot read the bundled template: $template"
+
+mkdir -p "$top/.github/workflows"
+tmp=$(mktemp "$top/.github/workflows/.artificer.yml.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+
+# Values travel through the environment because awk -v rewrites backslashes.
+if ! R_RECIPE=$recipe R_MARKETPLACES=$marketplaces R_PLUGINS=$plugins R_TOOLCHAIN=$toolchain awk '
+  BEGIN { n = split(ENVIRON["R_PLUGINS"], plugin, " "); tc = ENVIRON["R_TOOLCHAIN"] }
+  /^      ARTIFICER_RECIPE: / { print "      ARTIFICER_RECIPE: " ENVIRON["R_RECIPE"]; r++; next }
+  /^      ARTIFICER_MARKETPLACES: / { print "      ARTIFICER_MARKETPLACES: " ENVIRON["R_MARKETPLACES"]; m++; next }
+  /^      ARTIFICER_PLUGINS: >-$/ {
+    print
+    for (i = 1; i <= n; i++) print "        " plugin[i]
+    p++; in_plugins = 1; next
+  }
+  in_plugins && /^        [^ ]/ { next }
+  { in_plugins = 0 }
+  /^      # >>> artificer toolchain >>>$/ {
+    print; s++
+    if (tc != "") {
+      skip = 1; blanks = 0
+      while ((getline line < tc) > 0) {
+        if (line ~ /^ *$/) { blanks++; continue }
+        for (; blanks > 0; blanks--) print ""
+        print "      " line
+      }
+      close(tc)
+    }
+    next
+  }
+  /^      # <<< artificer toolchain <<<$/ { skip = 0; e++; print; next }
+  skip { next }
+  { print }
+  END { if (r != 1 || m != 1 || p != 1 || s != 1 || e != 1) exit 3 }
+' "$template" >"$tmp"; then
+  refuse "the bundled template lacks the expected values or toolchain markers: $template"
+fi
+
+mv "$tmp" "$workflow"
+trap - EXIT
+echo "wrote: $workflow"
