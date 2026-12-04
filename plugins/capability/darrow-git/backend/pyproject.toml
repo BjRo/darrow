@@ -13,7 +13,7 @@ darrow-create-pr = "darrow_git.cli:create_pr"
 darrow-publish-pr-evidence = "darrow_git.cli:publish_evidence"
 
 [dependency-groups]
-dev = ["coverage[toml]>=7.10,<8", "hypothesis>=6.138,<7", "mypy>=1.18,<2", "pytest>=8.4,<9", "ruff>=0.12,<1"]
+dev = ["coverage[toml]>=7.10,<8", "hypothesis>=6.138,<7", "mypy>=1.18,<2", "pytest>=8.4,<10", "ruff>=0.12,<1"]
 
 [build-system]
 requires = ["hatchling==1.32.3"]
