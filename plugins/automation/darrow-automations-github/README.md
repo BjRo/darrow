@@ -38,8 +38,10 @@ target repository. It needs:
 The workflow runs on `ubuntu-latest`. It installs pinned versions of Claude
 Code and [T3 Code](https://t3.codes), a command-line layer that starts an agent
 session in a chosen harness and returns its result, plus the marketplaces and plugins named in the workflow. Your
-repository's own checks need their toolchain on the runner; setup writes those
-steps into a marked block of the workflow.
+repository's own checks need their toolchain on the runner. Setup proposes
+toolchain steps and repository Git hook installation in a marked block of the
+workflow. It includes hook dependencies and asks you how to install tools that
+the runner does not provide.
 
 ## Installation
 

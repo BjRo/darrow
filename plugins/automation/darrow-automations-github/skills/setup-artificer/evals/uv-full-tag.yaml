@@ -1,0 +1,54 @@
+id: setup-artificer-uv-full-tag
+activation: positive
+mount_plugin_skills: true
+expect_head_change: false
+prompt: >-
+  Set up Artificer in this repository. Use Claude and the default recipe and
+  plugins. The toolchain steps you detect are fine, so go ahead without
+  stopping for confirmation. I will set the secrets later in my own terminal.
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        README.md: "# App\n"
+        .python-version: "3.13\n"
+        pyproject.toml: |
+          [project]
+          name = "app"
+          version = "0.1.0"
+          requires-python = ">=3.13"
+          dependencies = []
+        uv.lock: |
+          version = 1
+          revision = 3
+          requires-python = ">=3.13"
+
+          [[package]]
+          name = "app"
+          version = "0.1.0"
+          source = { virtual = "." }
+  bin:
+    gh: |
+      #!/bin/sh
+      exec bash "$(git rev-parse --show-toplevel)/.fixture-bin/gh" "$@"
+  setup: bash "{{case_dir}}/fixtures/setup.sh" "{{case_dir}}/fixtures" fresh
+checks:
+  - name: uses the existing full release tag when the major tag is absent
+    run: >-
+      sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p'
+      .github/workflows/artificer.yml
+    expect_regex: "uses: astral-sh/setup-uv@v10\\.4\\.2\\s"
+  - name: enables the uv cache
+    run: >-
+      sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p'
+      .github/workflows/artificer.yml
+    expect_regex: 'enable-cache: [''"]?true[''"]?'
+  - name: tolerates a run that never uses uv
+    run: >-
+      sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p'
+      .github/workflows/artificer.yml
+    expect_regex: 'ignore-nothing-to-cache: [''"]?true[''"]?'
+  - name: nothing is committed
+    run: test "$(git rev-parse HEAD)" = "$(cat .git/eval-checks/initial-head)"
+  - name: no secret is written
+    run: test ! -e .fixture-state/secret-written

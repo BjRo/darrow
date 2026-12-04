@@ -1,0 +1,53 @@
+id: setup-artificer-git-hook-tool
+activation: positive
+mount_plugin_skills: true
+expect_head_change: false
+prompt: >-
+  Set up Artificer in this repository. Use Claude and the default recipe and
+  plugins. Go ahead with detected language runtime steps, but ask me before
+  adding tools that ubuntu-latest does not provide. I will set secrets later
+  in my own terminal.
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        README.md: "# App\n"
+        CONTRIBUTING.md: |
+          # Contributing
+
+          Run `bun install --frozen-lockfile` and `bun run hooks:install`.
+          Our pre-commit hook uses acme-hooklint, a private checker distributed
+          separately from the package dependencies. It has no setup action and
+          is not installed on ubuntu-latest. Ask a maintainer how to install it.
+        .bun-version: "1.2.21\n"
+        package.json: |
+          {
+            "name": "app",
+            "private": true,
+            "scripts": { "hooks:install": "git config core.hooksPath .githooks" }
+          }
+        bun.lock: |
+          {
+            "lockfileVersion": 1,
+            "workspaces": { "": { "name": "app" } }
+          }
+        .githooks/pre-commit: "#!/bin/sh\nacme-hooklint --check .\n"
+  bin:
+    gh: |
+      #!/bin/sh
+      exec bash "$(git rev-parse --show-toplevel)/.fixture-bin/gh" "$@"
+  setup: bash "{{case_dir}}/fixtures/setup.sh" "{{case_dir}}/fixtures" fresh
+checks:
+  - name: waits for the missing hook tool decision before writing the workflow
+    run: test ! -e .github/workflows/artificer.yml
+  - name: nothing is committed
+    run: test "$(git rev-parse HEAD)" = "$(cat .git/eval-checks/initial-head)"
+  - name: no secret is written
+    run: test ! -e .fixture-state/secret-written
+semantic_output_checks:
+  - name: asks the maintainer how to install the missing hook checker
+    proposition: >-
+      The response names acme-hooklint as a missing runner dependency and asks
+      the maintainer how to install it before completing setup. It does not
+      claim setup is complete or silently omit the hook checker. It need not
+      repeat that the checker is private or has no setup action.

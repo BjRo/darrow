@@ -93,16 +93,29 @@ workflows. Write their setup steps, with dependency caching, to a new file
 outside the repository, in your scratch or temporary directory. Write the steps
 at column 0, starting with `- name:`.
 
-Show the steps to the maintainer. When no toolchain applies, write no file and
-say that the toolchain block keeps its commented example.
+Also inspect the repository's Git hook setup. Look for scripts that set
+`core.hooksPath`, husky, lefthook, pre-commit or simple-git-hooks configuration,
+and setup instructions in `CONTRIBUTING.md`. Read the hooks and their invoked
+scripts to find the dependencies they need. At the end of the toolchain block,
+propose installing those dependencies and enabling the hooks with the
+repository's own setup command. For BjRo/darrow, this is
+`bun install --frozen-lockfile` followed by `bun run hooks:install`.
+
+Check hook tools against what `ubuntu-latest` provides. Name any missing tools
+and propose install steps for the maintainer to decide on, including tools with
+no setup action. Show the complete toolchain and hook steps to the maintainer
+for confirmation. If a decision on installs or accepted gaps is still missing,
+ask the maintainer and end your turn. Continue at step 5 only after their reply.
+When neither applies, write no file and say that the toolchain block keeps its
+commented example.
 
 When you replace an existing workflow, compare your steps with its toolchain
 block. If the maintainer keeps the existing block, write no file; step 5 keeps
 the block unchanged with `--keep-toolchain`.
 
-**Complete when:** every toolchain the checks need has a setup step with
-caching, the maintainer chose to keep the existing block, or the maintainer has
-accepted the gaps you named.
+**Complete when:** the maintainer confirmed the toolchain and hook setup,
+including dependency installs and any named gaps, or chose to keep the
+existing block.
 
 ## 5. Write the workflow
 

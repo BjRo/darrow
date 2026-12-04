@@ -52,9 +52,22 @@ case "${1:-} ${2:-}" in
     ;;
   "api "*)
     case $2 in
+      repos/astral-sh/setup-uv/git/ref/tags/v10)
+        echo 'gh: Not Found (HTTP 404)' >&2
+        exit 1
+        ;;
+      repos/oven-sh/setup-bun/git/ref/tags/v2 | repos/oven-sh/setup-bun/git/ref/tags/v2.0.2 | \
+        repos/actions/cache/git/ref/tags/v4 | repos/actions/cache/git/ref/tags/v4.2.4 | \
+        repos/astral-sh/setup-uv/git/ref/tags/v10.4.2 | \
+        repos/actions/setup-node/git/ref/tags/v6 | repos/actions/setup-node/git/ref/tags/v6.0.0 | \
+        repos/actions/setup-python/git/ref/tags/v6 | repos/actions/setup-python/git/ref/tags/v6.0.0)
+        ref="refs/tags/${2##*/}"
+        if has --jq "$@"; then echo "$ref"; else printf '{"ref":"%s"}\n' "$ref"; fi
+        exit 0
+        ;;
       repos/oven-sh/setup-bun/releases/latest) tag=v2.0.2 ;;
       repos/actions/cache/releases/latest) tag=v4.2.4 ;;
-      repos/astral-sh/setup-uv/releases/latest) tag=v7.1.2 ;;
+      repos/astral-sh/setup-uv/releases/latest) tag=v10.4.2 ;;
       repos/actions/setup-node/releases/latest) tag=v6.0.0 ;;
       repos/actions/setup-python/releases/latest) tag=v6.0.0 ;;
       repos/*/releases/latest) tag=v1.0.0 ;;
