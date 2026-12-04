@@ -100,6 +100,20 @@ jobs:
           echo "T3_BASE=$RUNNER_TEMP/t3" >> "$GITHUB_ENV"
           echo "ARTIFICER_DIR=$RUNNER_TEMP/artificer" >> "$GITHUB_ENV"
 
+      - name: Apply the T3 managed policy
+        run: |
+          # Turns off T3 product telemetry and T3 Connect. T3 reads the policy at
+          # startup and refuses to start (exit 77) if the pinned version rejects it.
+          mkdir -p "$ARTIFICER_DIR"
+          cat > "$ARTIFICER_DIR/t3-policy.json" <<'EOF'
+          {
+            "schemaVersion": 1,
+            "organization": "Darrow artificer runner",
+            "limits": { "telemetry": false, "connect": false }
+          }
+          EOF
+          sudo install -D -m 0644 "$ARTIFICER_DIR/t3-policy.json" /etc/t3code/policy.json
+
       - name: Write the result schema
         run: |
           mkdir -p "$ARTIFICER_DIR"
@@ -146,6 +160,10 @@ jobs:
             sleep 1
           done
           test -f "$T3_BASE/userdata/server-runtime.json"
+          if ! jq -e '.managedPolicy.source == "/etc/t3code/policy.json"' "$T3_BASE/userdata/server-runtime.json" > /dev/null; then
+            echo "T3 started without the managed policy" >&2
+            exit 1
+          fi
           t3 project add "$GITHUB_WORKSPACE" --base-dir "$T3_BASE" --title Artificer
 
           set +e

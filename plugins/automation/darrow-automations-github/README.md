@@ -82,7 +82,9 @@ apply labels. The workflow then:
 1. Replaces `artificer:ready` with `artificer:claimed` and comments the run
    link.
 2. Checks out the repository with `ARTIFICER_GITHUB_TOKEN`, installs the
-   toolchain, T3 Code, Claude Code and the configured plugins.
+   toolchain, T3 Code, Claude Code and the configured plugins. It also writes
+   a T3 managed policy that turns off T3 telemetry and T3 Connect (see
+   [Safety boundaries](#safety-boundaries)).
 3. Runs the recipe with the issue URL through T3 Code. This is the only step
    that knows the harness.
 4. If the agent ends its turn before CI finishes, waits for the pull request's
@@ -126,6 +128,12 @@ the issue has neither Artificer label.
   `ARTIFICER_GITHUB_TOKEN` as `GH_TOKEN`. The agent step unsets
   `ANTHROPIC_API_KEY`. `t3 serve` prints a one-time pairing token, so its output
   goes to a file instead of the job log.
+- **No T3 telemetry or T3 Connect.** Before `t3 serve` starts, the workflow
+  writes a T3 managed policy to `/etc/t3code/policy.json` with `sudo`:
+  `{"schemaVersion":1,"organization":"Darrow artificer runner","limits":{"telemetry":false,"connect":false}}`.
+  It turns off T3's product telemetry and T3 Connect, T3's remote-access
+  service. The agent step stops the run if T3 started without the policy. The
+  workflow also sets `DO_NOT_TRACK=1`.
 - **What a run may change.** The agent can do what the token allows in this
   repository. The recipe sets the delivery's own limits; Ticket to PR pushes one
   branch and opens one pull request, and never merges. Without the Workflows
@@ -159,6 +167,17 @@ the issue has neither Artificer label.
   and the checkout's current branch has no pull request. A run that delivered
   from another worktree also shows this. Check the run log and the
   repository's branches.
+- **"T3 started without the managed policy", or the agent step fails before
+  the recipe starts.** T3 exits with code 77 when it rejects
+  `/etc/t3code/policy.json`, and the step fails about a minute later because
+  `server-runtime.json` is missing. A T3 version that no longer reports the
+  policy fails the "started without" check. T3 writes the reason only to
+  `t3-serve.log`, which stays off the job log because it holds the pairing
+  token; do not print or upload it. This usually follows a change to the `t3@`
+  version in `ARTIFICER_CLI_PACKAGES`. Restore the previous version, then
+  reproduce on a Linux machine: put the same policy at
+  `/etc/t3code/policy.json` and run the new version's `t3 serve`. It prints
+  the reason when it refuses to start.
 - **Checks fail because a tool is missing.** Add its setup step to the
   toolchain block in `artificer.yml`, or run `setup-artificer` again and
   replace the workflow.

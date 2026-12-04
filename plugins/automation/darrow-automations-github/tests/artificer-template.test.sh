@@ -110,6 +110,7 @@ printf 'git %s\n' "$*" >>"$CALLS"
 exit 0
 EOF
   printf '#!/bin/sh\nexit 0\n' >"$work/bin/sleep"
+  printf '#!/bin/sh\nprintf "sudo %%s\\n" "$*" >>"$CALLS"\n' >"$work/bin/sudo"
   chmod +x "$work/bin/"*
 }
 
@@ -173,6 +174,21 @@ contains "toolchain block start marker" "# >>> artificer toolchain >>>" "$text"
 contains "toolchain block end marker" "# <<< artificer toolchain <<<" "$text"
 toolchain=$(sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p' "$template")
 contains "toolchain example caches dependencies" "cache:" "$toolchain"
+
+echo "T3 managed policy"
+contains "DO_NOT_TRACK stays set" '      DO_NOT_TRACK: "1"' "$text"
+order=$(step_names | grep -nxF -e "Install the CLIs" -e "Apply the T3 managed policy" -e "Run the recipe (agent step)" | cut -d: -f2 | paste -sd '|' -)
+check "policy step runs after the install and before the agent step" \
+  "Install the CLIs|Apply the T3 managed policy|Run the recipe (agent step)" "$order"
+reset_fixture
+run_step "Apply the T3 managed policy"
+check "policy step exits 0" 0 $?
+contains "policy is installed with sudo at the Linux path" \
+  "sudo install -D -m 0644 $ARTIFICER_DIR/t3-policy.json /etc/t3code/policy.json" "$(cat "$CALLS")"
+check "policy document" \
+  '{"limits":{"connect":false,"telemetry":false},"organization":"Darrow artificer runner","schemaVersion":1}' \
+  "$(jq -cS . "$ARTIFICER_DIR/t3-policy.json" 2>&1)"
+contains "agent step requires the applied policy" '.managedPolicy.source == "/etc/t3code/policy.json"' "$agent_script"
 
 echo "step extraction"
 saved_template=$template
