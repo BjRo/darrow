@@ -35,7 +35,8 @@ Run `git rev-parse --show-toplevel` and
   continue.
 - `.github/workflows/artificer.yml` exists: show its `ARTIFICER_*` values and
   its toolchain block. Ask whether to replace it. Replacing renders the bundled
-  template again, which drops edits outside those values and that block. Use
+  template again, which drops edits outside those values and that block. The
+  toolchain block survives when you keep it in steps 4 and 5. Use
   the existing values as the defaults below.
 
 **Complete when:** you know the repository root, its `owner/name`, its default
@@ -95,19 +96,26 @@ at column 0, starting with `- name:`.
 Show the steps to the maintainer. When no toolchain applies, write no file and
 say that the toolchain block keeps its commented example.
 
+When you replace an existing workflow, compare your steps with its toolchain
+block. If the maintainer keeps the existing block, write no file; step 5 keeps
+the block unchanged with `--keep-toolchain`.
+
 **Complete when:** every toolchain the checks need has a setup step with
-caching, or the maintainer has accepted the gaps you named.
+caching, the maintainer chose to keep the existing block, or the maintainer has
+accepted the gaps you named.
 
 ## 5. Write the workflow
 
 ```sh
 bash "<skill-dir>/scripts/render-workflow" --recipe "<recipe>" \
   --marketplaces "<source> ..." --plugins "<name@marketplace> ..." \
-  [--toolchain <steps-file>] [--replace]
+  [--toolchain <steps-file> | --keep-toolchain] [--replace]
 ```
 
 Run it from the repository root. Pass `--replace` only after the maintainer
-agreed to replace an existing workflow. The script refuses invalid values with
+agreed to replace an existing workflow. Pass `--keep-toolchain` with
+`--replace` when the maintainer keeps the existing toolchain block; the script
+copies it unchanged. The script refuses invalid values with
 exit code 2; correct the value with the maintainer and run it again.
 
 If `actionlint` is installed, run it on the written file and fix toolchain
@@ -180,7 +188,8 @@ Report:
 - the absolute workflow path, with the recipe, marketplaces, plugins and
   toolchain steps it contains;
 - each label as existing or created;
-- each secret as present or missing, and any `ANTHROPIC_API_KEY` warning;
+- each secret as present, missing or unknown, and any `ANTHROPIC_API_KEY`
+  warning;
 - who can start a delivery: anyone with triage access or higher can apply
   `artificer:ready`. Each delivery runs with the maintainer's token and Claude
   subscription, so keep triage access to people you trust;

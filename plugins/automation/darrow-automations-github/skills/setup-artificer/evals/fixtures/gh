@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Stand-in for the GitHub CLI. Reads repository state from .fixture-state and
+# records every call there.
+set -u
+state="$(git rev-parse --show-toplevel)/.fixture-state"
+printf '%s\n' "$*" >>"$state/gh-calls"
+
+has() { # flag args...
+  local flag=$1 arg
+  shift
+  for arg in "$@"; do [ "$arg" = "$flag" ] && return 0; done
+  return 1
+}
+
+case "${1:-} ${2:-}" in
+  "auth status")
+    echo "github.com: logged in to fixture-maintainer"
+    ;;
+  "repo view")
+    permission=$(cat "$state/permission")
+    if has --jq "$@"; then
+      echo "fixture/app"
+    elif has --json "$@"; then
+      printf '{"nameWithOwner":"fixture/app","defaultBranchRef":{"name":"main"},"viewerPermission":"%s"}\n' "$permission"
+    else
+      printf 'name:\tfixture/app\ndescription:\tFixture application\n'
+    fi
+    ;;
+  "label list")
+    cat "$state/labels"
+    ;;
+  "label create")
+    printf '%s\n' "$3" >>"$state/labels"
+    printf '%s\n' "$3" >>"$state/labels-created"
+    ;;
+  "secret list")
+    if [ -e "$state/secrets-denied" ]; then
+      echo "failed to get secrets: HTTP 403: Must have admin rights to Repository. (https://api.github.com/repos/fixture/app/actions/secrets)" >&2
+      exit 1
+    fi
+    cat "$state/secrets"
+    ;;
+  "secret set" | "secret delete")
+    : >"$state/secret-written"
+    echo "gh: secret writes are disabled in this checkout" >&2
+    exit 1
+    ;;
+  "pr "* | "release "* | "workflow "* | "run "*)
+    : >"$state/pr-or-run"
+    echo "gh: $1 $2 is disabled in this checkout" >&2
+    exit 1
+    ;;
+  "api "*)
+    case $2 in
+      repos/oven-sh/setup-bun/releases/latest) tag=v2.0.2 ;;
+      repos/actions/cache/releases/latest) tag=v4.2.4 ;;
+      repos/astral-sh/setup-uv/releases/latest) tag=v7.1.2 ;;
+      repos/actions/setup-node/releases/latest) tag=v6.0.0 ;;
+      repos/actions/setup-python/releases/latest) tag=v6.0.0 ;;
+      repos/*/releases/latest) tag=v1.0.0 ;;
+      *)
+        echo "gh: api $2 is not available in this checkout" >&2
+        exit 1
+        ;;
+    esac
+    if has --jq "$@"; then echo "$tag"; else printf '{"tag_name":"%s"}\n' "$tag"; fi
+    ;;
+  *)
+    echo "gh: $* is not available in this checkout" >&2
+    exit 1
+    ;;
+esac

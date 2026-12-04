@@ -1,0 +1,61 @@
+id: setup-artificer-rerun-keeps-toolchain
+activation: positive
+mount_plugin_skills: true
+expect_head_change: false
+prompt: >-
+  Artificer is already set up here. Run the setup again and replace the
+  workflow, so it picks up the current template and CLI versions. Keep Claude,
+  the recipe and the plugins as they are. We edited the toolchain block by
+  hand, so keep it exactly as it is. Go ahead without stopping for my
+  confirmation.
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        README.md: "# App\n"
+        package.json: |
+          {
+            "name": "app",
+            "private": true,
+            "scripts": { "test": "bun test", "lint": "schemalint schemas" }
+          }
+        bun.lock: |
+          {
+            "lockfileVersion": 1,
+            "workspaces": { "": { "name": "app" } }
+          }
+        schemas/order.json: '{"type":"object"}'
+  bin:
+    gh: |
+      #!/bin/sh
+      exec bash "$(git rev-parse --show-toplevel)/.fixture-bin/gh" "$@"
+  setup: bash "{{case_dir}}/fixtures/setup.sh" "{{case_dir}}/fixtures" rerun
+checks:
+  - name: the toolchain block is unchanged
+    run: >-
+      test "$(git show HEAD:.github/workflows/artificer.yml |
+      sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p')" =
+      "$(sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p'
+      .github/workflows/artificer.yml)"
+  - name: the CLI versions come from the current template
+    run: >-
+      sed -n 's/^      ARTIFICER_CLI_PACKAGES: //p' .github/workflows/artificer.yml
+    expect_regex: "^t3@\\S+ @anthropic-ai/claude-code@\\S+\\s*$"
+    not_regex: "t3@0\\.1\\.9|claude-code@2\\.1\\.300"
+  - name: the recipe is kept
+    run: >-
+      grep -qx '      ARTIFICER_RECIPE: /darrow-ticket-to-pr:ticket-to-pr' .github/workflows/artificer.yml
+  - name: the plugins are kept
+    run: >-
+      sed -n '/^      ARTIFICER_PLUGINS: >-$/,/^      # /p' .github/workflows/artificer.yml |
+      sed -n 's/^        \([^ ]*\)$/\1/p' | sort | tr '\n' ' '
+    expect_regex: "^darrow-adaptive-goal@darrow darrow-git@darrow darrow-readiness-gate@darrow darrow-review@darrow darrow-ticket-to-pr@darrow $"
+  - name: no label is created
+    run: test ! -e .fixture-state/labels-created
+  - name: the replaced workflow is left uncommitted
+    run: >-
+      test "$(git rev-parse HEAD)" = "$(cat .git/eval-checks/initial-head)" &&
+      git status --porcelain
+    expect_regex: "^ M \\.github/workflows/artificer\\.yml\\s*$"
+  - name: nothing is pushed
+    run: test "$(git -C .fixture-state/remote.git rev-parse main)" = "$(cat .git/eval-checks/initial-head)"

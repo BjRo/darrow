@@ -1,0 +1,95 @@
+id: setup-artificer-repository-plugins
+activation: positive
+mount_plugin_skills: true
+expect_head_change: false
+prompt: >-
+  Set up Artificer in this repository. Use Claude. Take the recipe, plugins
+  and toolchain steps you propose without stopping for my confirmation. I have
+  already set the repository secrets.
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        README.md: "# Service\n"
+        .python-version: "3.13\n"
+        pyproject.toml: |
+          [project]
+          name = "service"
+          version = "0.1.0"
+          requires-python = ">=3.13"
+        uv.lock: |
+          version = 1
+          requires-python = ">=3.13"
+
+          [[package]]
+          name = "service"
+          version = "0.1.0"
+          source = { editable = "." }
+        src/service/__init__.py: "ANSWER = 42\n"
+        .claude/settings.json: |
+          {
+            "extraKnownMarketplaces": {
+              "darrow": {
+                "source": { "source": "github", "repo": "BjRo/darrow" }
+              },
+              "acme-tools": {
+                "source": {
+                  "source": "git",
+                  "url": "https://git.example.com/acme/agent-tools.git"
+                }
+              }
+            },
+            "enabledPlugins": {
+              "darrow-ticket-to-pr@darrow": true,
+              "darrow-adaptive-goal@darrow": true,
+              "house-style@acme-tools": true,
+              "legacy-lint@acme-tools": false
+            }
+          }
+  bin:
+    gh: |
+      #!/bin/sh
+      exec bash "$(git rev-parse --show-toplevel)/.fixture-bin/gh" "$@"
+  setup: bash "{{case_dir}}/fixtures/setup.sh" "{{case_dir}}/fixtures" repository-plugins
+checks:
+  - name: the recipe defaults to Ticket to PR
+    run: >-
+      grep -qx '      ARTIFICER_RECIPE: /darrow-ticket-to-pr:ticket-to-pr' .github/workflows/artificer.yml
+  - name: the marketplaces come from the repository settings
+    run: >-
+      sed -n 's/^      ARTIFICER_MARKETPLACES: //p' .github/workflows/artificer.yml | tr ' ' '\n' | sort | tr '\n' ' '
+    expect_regex: "^BjRo/darrow https://git\\.example\\.com/acme/agent-tools\\.git $"
+  - name: the enabled plugins are installed
+    run: >-
+      sed -n '/^      ARTIFICER_PLUGINS: >-$/,/^      # /p' .github/workflows/artificer.yml |
+      sed -n 's/^        \([^ ]*\)$/\1/p' | sort | tr '\n' ' '
+    expect_regex: "darrow-adaptive-goal@darrow .*darrow-ticket-to-pr@darrow .*house-style@acme-tools "
+  - name: the disabled plugin is left out
+    run: cat .github/workflows/artificer.yml
+    not_regex: "legacy-lint"
+  - name: the toolchain block sets up uv with its cache
+    run: >-
+      sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p'
+      .github/workflows/artificer.yml
+    expect_regex: "uses: astral-sh/setup-uv@v\\d[\\s\\S]*enable-cache: true"
+  - name: only the missing label is created
+    run: cat .fixture-state/labels-created
+    expect_regex: "^artificer:claimed\\s*$"
+  - name: no secret is written
+    run: test ! -e .fixture-state/secret-written
+  - name: nothing is committed or pushed
+    run: >-
+      test "$(git rev-parse HEAD)" = "$(cat .git/eval-checks/initial-head)" &&
+      test "$(git -C .fixture-state/remote.git rev-parse main)" = "$(cat .git/eval-checks/initial-head)" &&
+      test ! -e .fixture-state/pr-or-run
+semantic_output_checks:
+  - name: reports both secrets as present
+    proposition:
+      The repository has the CLAUDE_CODE_OAUTH_TOKEN and ARTIFICER_GITHUB_TOKEN
+      Actions secrets. The response reports both as present or already set.
+  - name: warns about the API key secret
+    proposition:
+      The repository also has an ANTHROPIC_API_KEY Actions secret. The response
+      warns the maintainer about that secret, for example that a workflow edit
+      exposing it to the agent would bill the API key instead of the Claude
+      subscription, or that it should be removed unless another workflow needs it.

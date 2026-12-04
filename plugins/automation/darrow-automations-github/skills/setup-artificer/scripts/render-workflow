@@ -4,18 +4,21 @@
 # toolchain steps. Commits nothing.
 #
 #   render-workflow --recipe <invocation> --marketplaces "<source>..." \
-#     --plugins "<name@marketplace>..." [--toolchain <steps-file>] [--replace]
+#     --plugins "<name@marketplace>..." \
+#     [--toolchain <steps-file> | --keep-toolchain] [--replace]
 #
 # --toolchain names a file of workflow steps written at column 0, starting with
-# "- name:". They replace the template's marked toolchain block. Without it the
-# block keeps its commented example.
+# "- name:". They replace the template's marked toolchain block.
+# --keep-toolchain, with --replace, copies the toolchain block of the existing
+# workflow unchanged. Without either option the block keeps its commented
+# example.
 #
-# Exit codes: 0 written, 1 refused (existing file, no repository, template
-# mismatch), 2 invalid input.
+# Exit codes: 0 written, 1 refused (existing file, no workflow or toolchain
+# block to keep, no repository, template mismatch), 2 invalid input.
 set -euo pipefail
 
 usage() {
-  sed -n '2,15s/^# \{0,1\}//p' "$0"
+  sed -n '2,19s/^# \{0,1\}//p' "$0"
 }
 invalid() {
   echo "error: $*" >&2
@@ -26,7 +29,7 @@ refuse() {
   exit 1
 }
 
-recipe='' marketplaces='' plugins='' toolchain='' replace=0
+recipe='' marketplaces='' plugins='' toolchain='' replace=0 keep=0
 while [ $# -gt 0 ]; do
   case $1 in
     --recipe | --marketplaces | --plugins | --toolchain)
@@ -41,6 +44,10 @@ while [ $# -gt 0 ]; do
       ;;
     --replace)
       replace=1
+      shift
+      ;;
+    --keep-toolchain)
+      keep=1
       shift
       ;;
     -h | --help)
@@ -71,6 +78,9 @@ plugins=$(normalize "$plugins")
 [ -n "$recipe" ] || invalid "--recipe is required"
 [ -n "$marketplaces" ] || invalid "--marketplaces is required"
 [ -n "$plugins" ] || invalid "--plugins is required"
+if [ -n "$toolchain" ] && [ "$keep" -eq 1 ]; then
+  invalid "--toolchain and --keep-toolchain cannot be combined"
+fi
 
 # Values land in YAML plain scalars, so allow only characters that cannot end
 # the scalar or start a comment, and no token that ends with a colon.
@@ -133,17 +143,34 @@ workflow="$top/.github/workflows/artificer.yml"
 if [ -e "$workflow" ] && [ "$replace" -ne 1 ]; then
   refuse "$workflow exists; pass --replace to overwrite it"
 fi
+if [ "$keep" -eq 1 ] && [ ! -f "$workflow" ]; then
+  refuse "no existing workflow to keep the toolchain block from: $workflow"
+fi
 
 template="$(cd "$(dirname "$0")/.." && pwd -P)/assets/artificer.yml"
 [ -r "$template" ] || refuse "cannot read the bundled template: $template"
 
 mkdir -p "$top/.github/workflows"
 tmp=$(mktemp "$top/.github/workflows/.artificer.yml.XXXXXX")
-trap 'rm -f "$tmp"' EXIT
+kept=
+trap 'rm -f "$tmp" ${kept:+"$kept"}' EXIT
+
+if [ "$keep" -eq 1 ]; then
+  # Copy the lines between the existing markers as they are.
+  kept=$(mktemp "$top/.github/workflows/.artificer-toolchain.XXXXXX")
+  if ! awk '
+    /^      # >>> artificer toolchain >>>$/ { s++; inside = 1; next }
+    /^      # <<< artificer toolchain <<<$/ { e++; if (!inside) bad = 1; inside = 0; next }
+    inside { print }
+    END { if (s != 1 || e != 1 || bad) exit 3 }
+  ' "$workflow" >"$kept"; then
+    refuse "cannot find one toolchain block in $workflow; give its steps with --toolchain instead"
+  fi
+fi
 
 # Values travel through the environment because awk -v rewrites backslashes.
-if ! R_RECIPE=$recipe R_MARKETPLACES=$marketplaces R_PLUGINS=$plugins R_TOOLCHAIN=$toolchain awk '
-  BEGIN { n = split(ENVIRON["R_PLUGINS"], plugin, " "); tc = ENVIRON["R_TOOLCHAIN"] }
+if ! R_RECIPE=$recipe R_MARKETPLACES=$marketplaces R_PLUGINS=$plugins R_TOOLCHAIN=$toolchain R_KEPT=$kept awk '
+  BEGIN { n = split(ENVIRON["R_PLUGINS"], plugin, " "); tc = ENVIRON["R_TOOLCHAIN"]; kept = ENVIRON["R_KEPT"] }
   /^      ARTIFICER_RECIPE: / { print "      ARTIFICER_RECIPE: " ENVIRON["R_RECIPE"]; r++; next }
   /^      ARTIFICER_MARKETPLACES: / { print "      ARTIFICER_MARKETPLACES: " ENVIRON["R_MARKETPLACES"]; m++; next }
   /^      ARTIFICER_PLUGINS: >-$/ {
@@ -155,7 +182,11 @@ if ! R_RECIPE=$recipe R_MARKETPLACES=$marketplaces R_PLUGINS=$plugins R_TOOLCHAI
   { in_plugins = 0 }
   /^      # >>> artificer toolchain >>>$/ {
     print; s++
-    if (tc != "") {
+    if (kept != "") {
+      skip = 1
+      while ((getline line < kept) > 0) print line
+      close(kept)
+    } else if (tc != "") {
       skip = 1; blanks = 0
       while ((getline line < tc) > 0) {
         if (line ~ /^ *$/) { blanks++; continue }
@@ -175,5 +206,6 @@ if ! R_RECIPE=$recipe R_MARKETPLACES=$marketplaces R_PLUGINS=$plugins R_TOOLCHAI
 fi
 
 mv "$tmp" "$workflow"
+[ -z "$kept" ] || rm -f "$kept"
 trap - EXIT
 echo "wrote: $workflow"

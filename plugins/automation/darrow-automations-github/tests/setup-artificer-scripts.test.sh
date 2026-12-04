@@ -137,6 +137,87 @@ check "toolchain steps sit between the markers, indented as steps" \
       # <<< artificer toolchain <<<" "$block"
 contains "toolchain steps run before the CLI install" $'      # <<< artificer toolchain <<<\n\n      - name: Cache npm downloads' "$(cat "$workflow")"
 
+echo "render-workflow: keep the toolchain"
+toolchain_block() { sed -n '/^      # >>> artificer toolchain >>>$/,/^      # <<< artificer toolchain <<<$/p' "$1"; }
+# A maintainer edits the rendered block by hand: a step comment, a second
+# blank line and a step that no setup action writes.
+awk '
+  /^      # <<< artificer toolchain <<<$/ {
+    print ""
+    print "      # Our linter has no setup action."
+    print ""
+    print "      - name: Install the linter"
+    print "        run: curl -fsSL https://example.com/install.sh | sh  "
+  }
+  { print }
+' "$workflow" >"$work/edited.yml"
+cp "$work/edited.yml" "$workflow"
+toolchain_block "$workflow" >"$work/kept-before"
+run render-workflow --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces ". BjRo/darrow" \
+  --plugins "darrow-ticket-to-pr@darrow tool@local" --replace --keep-toolchain
+check "--keep-toolchain exits 0" 0 "$code"
+check "--keep-toolchain prints the absolute workflow path" "wrote: $workflow" "$out"
+toolchain_block "$workflow" >"$work/kept-after"
+if cmp -s "$work/kept-before" "$work/kept-after"; then
+  pass "the edited toolchain block is kept byte for byte"
+else
+  fail "the edited toolchain block is kept byte for byte: $(diff "$work/kept-before" "$work/kept-after")"
+fi
+text=$(cat "$workflow")
+contains "values are rendered again" "      ARTIFICER_MARKETPLACES: . BjRo/darrow" "$text"
+contains "plugins are rendered again" $'ARTIFICER_PLUGINS: >-\n        darrow-ticket-to-pr@darrow\n        tool@local\n      # Exact' "$text"
+check "everything outside the values and toolchain matches the template" \
+  "$(grep -v -e '^      ARTIFICER_RECIPE:' -e '^      ARTIFICER_MARKETPLACES:' -e '^        [a-z0-9.-]*@[a-z0-9.-]*$' "$template" | sed '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</d')" \
+  "$(grep -v -e '^      ARTIFICER_RECIPE:' -e '^      ARTIFICER_MARKETPLACES:' -e '^        [a-z0-9.-]*@[a-z0-9.-]*$' "$workflow" | sed '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</d')"
+lint "workflow with a kept toolchain passes actionlint" "$workflow"
+run render-workflow --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow \
+  --plugins "$default_plugins" --replace --keep-toolchain
+toolchain_block "$workflow" >"$work/kept-again"
+if cmp -s "$work/kept-before" "$work/kept-again"; then
+  pass "a second --keep-toolchain run keeps the block again"
+else
+  fail "a second --keep-toolchain run keeps the block again"
+fi
+
+reset_repo
+render
+run render-workflow --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow \
+  --plugins "$default_plugins" --replace --keep-toolchain
+check "keeping the commented example exits 0" 0 "$code"
+check "keeping the commented example leaves the template block" \
+  "$(toolchain_block "$template")" "$(toolchain_block "$workflow")"
+
+reset_repo
+render --keep-toolchain
+check "--keep-toolchain without a workflow exits 1" 1 "$code"
+contains "--keep-toolchain without a workflow explains" "no existing workflow to keep the toolchain block from: $workflow" "$err"
+if [[ -e "$workflow" ]]; then fail "--keep-toolchain without a workflow writes no file"; else pass "--keep-toolchain without a workflow writes no file"; fi
+
+render
+cp "$workflow" "$work/before-refusal"
+render --keep-toolchain
+check "--keep-toolchain without --replace exits 1" 1 "$code"
+contains "--keep-toolchain without --replace names the flag" "pass --replace" "$err"
+
+render --keep-toolchain --replace --toolchain "$work/toolchain.yml"
+check "--keep-toolchain with --toolchain exits 2" 2 "$code"
+contains "--keep-toolchain with --toolchain explains" "--toolchain and --keep-toolchain cannot be combined" "$err"
+
+for broken in start end twice reversed; do
+  case $broken in
+    start) sed '/# >>> artificer toolchain >>>/d' "$work/before-refusal" >"$workflow" ;;
+    end) sed '/# <<< artificer toolchain <<</d' "$work/before-refusal" >"$workflow" ;;
+    twice) sed '/# <<< artificer toolchain <<</{p;s/<<< artificer toolchain <<</>>> artificer toolchain >>>/;p;s/>>> artificer toolchain >>>/<<< artificer toolchain <<</;}' "$work/before-refusal" >"$workflow" ;;
+    reversed) sed -e 's/# >>> artificer toolchain >>>/# SWAP/' -e 's/# <<< artificer toolchain <<</# >>> artificer toolchain >>>/' -e 's/# SWAP/# <<< artificer toolchain <<</' "$work/before-refusal" >"$workflow" ;;
+  esac
+  cp "$workflow" "$work/broken"
+  render --replace --keep-toolchain
+  check "--keep-toolchain with markers $broken exits 1" 1 "$code"
+  contains "--keep-toolchain with markers $broken explains" "cannot find one toolchain block in $workflow" "$err"
+  if cmp -s "$work/broken" "$workflow"; then pass "--keep-toolchain with markers $broken leaves the file"; else fail "--keep-toolchain with markers $broken leaves the file"; fi
+done
+lacks "refusals leave no temporary file" ".artificer.yml." "$(ls -a "$repo/.github/workflows")"
+
 echo "render-workflow: other values"
 reset_repo
 render --marketplaces ". https://github.com/acme/tools.git" --plugins "darrow-ticket-to-pr@darrow tool@acme-tools"
