@@ -7,6 +7,12 @@ Summary: Limit recurring automation to admitting nominated work under an explici
 For recovery of an existing installation, see the
 [automation README](../../plugins/automation/README.md).
 
+Artificer (2026-12-03): [ADR-0019](ADR-0019-run-the-artificer-agent-step-through-t3-code.md)
+records where the GitHub Actions Artificer departs from this decision. On every
+failure it releases its claim, and a retry starts a new run instead of resuming
+the session. It also sets no repository-wide cap on concurrent runs. ADR-0019
+lists the rules that still apply.
+
 ## Context
 
 Recurring delivery needs explicit authority, duplicate prevention and capacity

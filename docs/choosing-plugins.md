@@ -16,8 +16,9 @@ alone; its README owns its prerequisites, behavior, and safety rules.
 - [Information Architecture](../plugins/foundation/darrow-information-architecture/README.md): set up or audit agent guidance and host integration, or inspect context usage.
 - [Ticket-to-PR](../plugins/task-recipe/darrow-ticket-to-pr/README.md): explicitly deliver one ticket through a PR and required green CI.
 - [Documentation Drift](../plugins/task-recipe/darrow-documentation-drift/README.md): explicitly check documentation against authoritative sources and file verified correction tickets.
+- [Automations for GitHub](../plugins/automation/darrow-automations-github/README.md): set up Artificer, so that labelling an issue `artificer:ready` delivers it as a pull request from GitHub Actions.
 
-These are the ten entries in the [marketplace manifest](../.claude-plugin/marketplace.json).
+These are the eleven entries in the [marketplace manifest](../.claude-plugin/marketplace.json).
 Matt contains 16 selected skills and pstack contains 33. Their explicit-only
 workflows stay explicit. Ticket-to-PR supplies publication authority and required
 CI to Adaptive Goal, which owns continuation through completion.
@@ -26,8 +27,7 @@ Git creates the complete PR without requiring Explanation.
 
 Use configured tracker guidance and native tools for issue operations. Maintain
 ADRs and their catalog as ordinary documents with domain-modeling guidance.
-There is no shipped automation plugin, general troubleshooting plugin or
-general scheduler framework.
+There is no general troubleshooting plugin or general scheduler framework.
 
 For host telemetry, use configured native exporters. See
 [the telemetry decision](decisions/ADR-0013-retire-the-langfuse-observability-plugin.md)
@@ -46,9 +46,9 @@ These are responsibilities, not steps every task must traverse.
   proportionate workflow while the main thread keeps the goal and completion.
 - **Task recipes** package a familiar outcome and permission envelope, then
   delegate the bounded work. Recipes cover ticket delivery and documentation-drift investigation.
-- **Automation** describes admission under explicit recurring authority. No
-  automation plugin currently ships. Task recipes and their native owners retain
-  engineering work.
+- **Automation** admits work under explicit recurring authority. Artificer
+  starts a recipe in GitHub Actions when an issue gets the `artificer:ready`
+  label. Task recipes and their native owners retain engineering work.
 
 Foundations and capabilities support several layers directly. Evaluation and
 observability assess behavior across the layers; neither grants execution

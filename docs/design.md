@@ -68,11 +68,18 @@ shared finite budget, regardless of the number of assessment providers. See
 ## Automation admits work
 
 Automation owns admission timing, eligibility and shared capacity under explicit
-recurring authority. No automation plugin currently ships. The recipe and
-original native session retain engineering execution and completion. Installing
-a plugin grants no recurring execution or publication authority.
+recurring authority. The recipe and original native session retain engineering
+execution and completion. Installing a plugin grants no recurring execution or
+publication authority.
 [ADR-0017](decisions/ADR-0017-limit-automation-to-authorized-admission.md) records
 the admission boundary.
+
+Artificer, in `darrow-automations-github`, is the shipped automation. Applying
+`artificer:ready` to an issue is the grant: a GitHub Actions workflow claims the
+issue and runs a recipe on it. The agent step runs through T3 Code and is the
+only step that knows the harness. On failure, Artificer releases its claim and
+a retry starts a new run, which departs from ADR-0017. See
+[ADR-0019](decisions/ADR-0019-run-the-artificer-agent-step-through-t3-code.md).
 
 ## Skills and helpers
 
