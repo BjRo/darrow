@@ -31,7 +31,8 @@ def repo(tmp_path: Path) -> Path:
     git(path, "config", "core.autocrlf", "false")
     (path / "value.txt").write_bytes(b"before\n")
     git(path, "add", ".")
-    git(path, "commit", "-qm", "fixture")
+    # Background maintenance can change .git while tests snapshot this fixture.
+    git(path, "-c", "maintenance.auto=false", "commit", "-qm", "fixture")
     (path / ".fixture-state").mkdir()
     with (path / ".git/info/exclude").open("a") as stream:
         stream.write("/.fixture-state/\n")
