@@ -87,10 +87,15 @@ apply labels. The workflow then:
    a T3 managed policy that turns off T3 telemetry and T3 Connect (see
    [Safety boundaries](#safety-boundaries)).
 3. Runs the recipe with the issue URL through T3 Code. This is the only step
-   that knows the harness.
+   that knows the harness. Every 30 seconds the job log shows the agent's new
+   messages and a line with the thread's status and item count.
 4. If the agent ends its turn before CI finishes, waits for the pull request's
-   required checks and asks the same session for its final result.
-5. Comments the pull request URL, or the failure reason with the run link.
+   required checks and asks the same session for its final result. The job log
+   follows this turn too.
+5. Lists the subagents the run started, in the job log and the run summary.
+   When `ARTIFICER_TRANSCRIPT_DAYS` is above 0, it uploads the agent's full
+   transcripts as a run artifact (see [Safety boundaries](#safety-boundaries)).
+6. Comments the pull request URL, or the failure reason with the run link.
 
 Runs for different issues can run at the same time. A second label on the same
 issue waits for the running one; it does not cancel it.
@@ -128,7 +133,21 @@ the issue has neither Artificer label.
   `t3 serve` receives `CLAUDE_CODE_OAUTH_TOKEN`. The agent gets
   `ARTIFICER_GITHUB_TOKEN` as `GH_TOKEN`. The agent step unsets
   `ANTHROPIC_API_KEY`. `t3 serve` prints a one-time pairing token, so its output
-  goes to a file instead of the job log.
+  goes to a file instead of the job log. The agent step also masks that token
+  in the log.
+- **The job log shows the agent's messages.** Anyone who can read the
+  repository's Actions logs can read what the agent wrote, and on a public
+  repository that is anyone. GitHub masks both secrets in the log. While
+  agent text prints, the workflow turns off workflow commands, so text such as
+  `::add-mask::` in a message has no effect.
+- **Transcripts are off by default.** `ARTIFICER_TRANSCRIPT_DAYS: "0"` uploads
+  none. A number above 0 uploads Claude Code's full transcripts, kept for that
+  many days. They include file contents, command output and the agent's
+  reasoning. Anyone who can read the repository can download them, which on a
+  public repository means any signed-in GitHub user. Before the upload, the
+  workflow searches them for both secrets, the pairing token, and the Base64
+  form of the GitHub token that `actions/checkout` stores. It skips the upload
+  when it finds one. Running `setup-artificer` again keeps your value.
 - **No T3 telemetry or T3 Connect.** Before `t3 serve` starts, the workflow
   writes a T3 managed policy to `/etc/t3code/policy.json` with `sudo`:
   `{"schemaVersion":1,"organization":"Darrow artificer runner","limits":{"telemetry":false,"connect":false}}`.
@@ -179,6 +198,13 @@ the issue has neither Artificer label.
   reproduce on a Linux machine: put the same policy at
   `/etc/t3code/policy.json` and run the new version's `t3 serve`. It prints
   the reason when it refuses to start.
+- **"A transcript contains a secret value; skipping the upload."** The agent
+  printed a secret, for example by listing its environment or Git config. The
+  delivery is unaffected, and GitHub masks the secret in the job log. Rotate
+  the secret anyway: it reached the agent's output.
+- **The job log shows only "waiting for the thread".** T3 has not created the
+  recipe's thread yet. When the start fails, the step ends with T3's exit code
+  and the failure comment names it.
 - **Checks fail because a tool is missing.** Add its setup step to the
   toolchain block in `artificer.yml`, or run `setup-artificer` again and
   replace the workflow.

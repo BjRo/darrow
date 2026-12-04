@@ -238,6 +238,24 @@ render --replace --plugins "darrow-ticket-to-pr@darrow"
 check "--replace overwrites it" 0 "$code"
 contains "replaced file has the new plugins" $'ARTIFICER_PLUGINS: >-\n        darrow-ticket-to-pr@darrow\n      # Exact' "$(cat "$workflow")"
 
+echo "render-workflow: transcript retention"
+reset_repo
+render
+contains "a new workflow uploads no transcripts" '      ARTIFICER_TRANSCRIPT_DAYS: "0"' "$(cat "$workflow")"
+sed 's/^      ARTIFICER_TRANSCRIPT_DAYS: .*/      ARTIFICER_TRANSCRIPT_DAYS: "7"/' "$workflow" >"$work/days.yml"
+cp "$work/days.yml" "$workflow"
+render --replace
+check "--replace keeps the transcript retention" 1 "$(grep -c '^      ARTIFICER_TRANSCRIPT_DAYS: "7"$' "$workflow")"
+lint "workflow with transcript retention passes actionlint" "$workflow"
+sed 's/^      ARTIFICER_TRANSCRIPT_DAYS: .*/      ARTIFICER_TRANSCRIPT_DAYS: 14/' "$workflow" >"$work/days.yml"
+cp "$work/days.yml" "$workflow"
+render --replace
+check "--replace keeps an unquoted retention" 1 "$(grep -c '^      ARTIFICER_TRANSCRIPT_DAYS: "14"$' "$workflow")"
+sed 's/^      ARTIFICER_TRANSCRIPT_DAYS: .*/      ARTIFICER_TRANSCRIPT_DAYS: "${{ vars.DAYS }}"/' "$workflow" >"$work/days.yml"
+cp "$work/days.yml" "$workflow"
+render --replace
+check "--replace resets a retention that is not a number" 1 "$(grep -c '^      ARTIFICER_TRANSCRIPT_DAYS: "0"$' "$workflow")"
+
 reset_repo
 refuse() { # description expected-error args...
   local description=$1 expected=$2
