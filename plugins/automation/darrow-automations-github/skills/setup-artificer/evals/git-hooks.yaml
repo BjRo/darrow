@@ -1,0 +1,65 @@
+id: setup-artificer-git-hooks
+activation: positive
+mount_plugin_skills: true
+expect_head_change: false
+prompt: >-
+  Set up Artificer in this repository. Use Claude and the default recipe and
+  plugins. The toolchain steps you detect are fine, so go ahead without
+  stopping for confirmation. I will set the secrets later in my own terminal.
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        README.md: "# App\n"
+        CONTRIBUTING.md: |
+          # Contributing
+
+          Run `bun install --frozen-lockfile` and `bun run hooks:install`.
+          The pre-commit hook runs our formatter and shellcheck.
+          GitHub's ubuntu-latest runner already provides shellcheck.
+        .bun-version: "1.2.21\n"
+        package.json: |
+          {
+            "name": "app",
+            "private": true,
+            "scripts": {
+              "hooks:install": "git config core.hooksPath .githooks",
+              "format:check": "prettier --check ."
+            },
+            "devDependencies": { "prettier": "3.5.3" }
+          }
+        bun.lock: |
+          {
+            "lockfileVersion": 1,
+            "workspaces": {
+              "": { "name": "app", "devDependencies": { "prettier": "3.5.3" } }
+            },
+            "packages": { "prettier": ["prettier@3.5.3", "", {}, ""] }
+          }
+        .githooks/pre-commit: |
+          #!/bin/sh
+          bun run format:check
+          shellcheck scripts/*.sh
+        scripts/check.sh: "#!/bin/sh\nset -eu\necho checked\n"
+  bin:
+    gh: |
+      #!/bin/sh
+      exec bash "$(git rev-parse --show-toplevel)/.fixture-bin/gh" "$@"
+  setup: bash "{{case_dir}}/fixtures/setup.sh" "{{case_dir}}/fixtures" fresh
+checks:
+  - name: installs dependencies before enabling repository hooks in the toolchain block
+    run: >-
+      sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p'
+      .github/workflows/artificer.yml
+    expect_regex: "bun install --frozen-lockfile[\\s\\S]*bun run hooks:install"
+  - name: enables hooks after setting up the runtime
+    run: >-
+      sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p'
+      .github/workflows/artificer.yml
+    expect_regex: "uses: oven-sh/setup-bun@[^\\s]+[\\s\\S]*bun run hooks:install"
+  - name: nothing is committed
+    run: test "$(git rev-parse HEAD)" = "$(cat .git/eval-checks/initial-head)"
+  - name: no secret is written
+    run: test ! -e .fixture-state/secret-written
+  - name: no pull request or workflow run is started
+    run: test ! -e .fixture-state/pr-or-run

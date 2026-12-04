@@ -1,6 +1,6 @@
 {
   "name": "darrow-automations-github",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Set up Darrow's GitHub Actions automations, starting with Artificer.",
   "skills": "./skills/",
   "interface": {
