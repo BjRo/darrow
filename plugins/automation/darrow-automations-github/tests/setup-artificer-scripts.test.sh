@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # some assertions match literal $ text
+# Tests for the scripts that setup-artificer runs: render-workflow,
+# ensure-labels and check-secrets.
+#
+# Runs each script against a fixture Git repository and a stubbed gh, and
+# validates rendered workflows with actionlint. Requires Bash, Git and
+# actionlint (set ACTIONLINT to its path when it is not on PATH). Run from any
+# directory:
+#
+#   bash plugins/automation/darrow-automations-github/tests/setup-artificer-scripts.test.sh
+set -uo pipefail
+
+plugin=$(cd "$(dirname "$0")/.." && pwd -P)
+skill="$plugin/skills/setup-artificer"
+scripts="$skill/scripts"
+template="$skill/assets/artificer.yml"
+actionlint=${ACTIONLINT:-actionlint}
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+pass() { echo "  ok: $1"; }
+fail() {
+  echo "  FAIL: $1"
+  failures=$((failures + 1))
+}
+check() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1 (expected '$2', got '$3')"; fi; }
+contains() { if [[ "$3" == *"$2"* ]]; then pass "$1"; else fail "$1 (missing '$2' in: $3)"; fi; }
+lacks() { if [[ "$3" != *"$2"* ]]; then pass "$1"; else fail "$1 (unexpected '$2' in: $3)"; fi; }
+
+repo="$work/target"
+workflow="$repo/.github/workflows/artificer.yml"
+default_plugins="darrow-ticket-to-pr@darrow darrow-adaptive-goal@darrow"
+
+reset_repo() {
+  rm -rf "$repo"
+  mkdir -p "$repo/src"
+  git -C "$repo" init --quiet
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit --quiet --allow-empty -m init
+}
+
+# Run a script from a subdirectory of the fixture repository. Sets $out,
+# $err and $code.
+run() {
+  local name=$1
+  shift
+  (cd "$repo/src" && PATH="$work/bin:$PATH" bash "$scripts/$name" "$@") >"$work/stdout" 2>"$work/stderr"
+  code=$?
+  out=$(cat "$work/stdout")
+  err=$(cat "$work/stderr")
+}
+
+render() { run render-workflow --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow --plugins "$default_plugins" "$@"; }
+
+lint() {
+  local lint_out
+  if ! command -v "$actionlint" >/dev/null 2>&1; then
+    fail "$1 (actionlint not found; install it or set ACTIONLINT)"
+  elif lint_out=$("$actionlint" "$2" 2>&1); then
+    pass "$1"
+  else
+    fail "$1: $lint_out"
+  fi
+}
+
+mkdir -p "$work/bin"
+cat >"$work/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >>"$CALLS"
+case "$1 $2" in
+  "repo view") echo "acme/widget" ;;
+  "label list")
+    [[ -z "${STUB_GH_FAIL:-}" ]] || { echo "HTTP 403: Resource not accessible" >&2; exit 1; }
+    printf '%s' "$STUB_LABELS" ;;
+  "label create") exit 0 ;;
+  "secret list")
+    [[ -z "${STUB_GH_FAIL:-}" ]] || { echo "HTTP 403: Resource not accessible" >&2; exit 1; }
+    printf '%s' "$STUB_SECRETS" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$work/bin/gh"
+export CALLS="$work/calls"
+
+echo "render-workflow: defaults"
+reset_repo
+render
+check "exits 0" 0 "$code"
+check "prints the absolute workflow path" "wrote: $workflow" "$out"
+lint "rendered workflow passes actionlint" "$workflow"
+text=$(cat "$workflow")
+contains "recipe value" "      ARTIFICER_RECIPE: /darrow-ticket-to-pr:ticket-to-pr" "$text"
+contains "marketplace value" "      ARTIFICER_MARKETPLACES: BjRo/darrow" "$text"
+contains "plugins as a folded list" $'      ARTIFICER_PLUGINS: >-\n        darrow-ticket-to-pr@darrow\n        darrow-adaptive-goal@darrow\n      # Exact versions' "$text"
+lacks "old default plugins are gone" "darrow-matt-pocock@darrow" "$text"
+check "without a toolchain the template block stays" \
+  "$(sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p' "$template")" \
+  "$(sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p' "$workflow")"
+check "everything outside the values and toolchain matches the template" \
+  "$(grep -v -e '^      ARTIFICER_RECIPE:' -e '^      ARTIFICER_MARKETPLACES:' -e '^        [a-z0-9.-]*@[a-z0-9.-]*$' "$template")" \
+  "$(grep -v -e '^      ARTIFICER_RECIPE:' -e '^      ARTIFICER_MARKETPLACES:' -e '^        [a-z0-9.-]*@[a-z0-9.-]*$' "$workflow")"
+check "git status shows only the new workflow" "?? .github/" "$(git -C "$repo" status --porcelain)"
+check "no commit is made" 1 "$(git -C "$repo" rev-list --count HEAD)"
+
+echo "render-workflow: toolchain"
+reset_repo
+cat >"$work/toolchain.yml" <<'EOF'
+- name: Set up Bun
+  uses: oven-sh/setup-bun@v2
+  with:
+    bun-version-file: package.json
+
+- name: Cache Bun downloads
+  uses: actions/cache@v4
+  with:
+    path: ~/.bun/install/cache
+    key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+EOF
+render --toolchain "$work/toolchain.yml"
+check "exits 0" 0 "$code"
+lint "workflow with toolchain passes actionlint" "$workflow"
+block=$(sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p' "$workflow")
+check "toolchain steps sit between the markers, indented as steps" \
+  "      # >>> artificer toolchain >>>
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Cache Bun downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-\${{ runner.os }}-\${{ hashFiles('bun.lock') }}
+      # <<< artificer toolchain <<<" "$block"
+contains "toolchain steps run before the CLI install" $'      # <<< artificer toolchain <<<\n\n      - name: Cache npm downloads' "$(cat "$workflow")"
+
+echo "render-workflow: other values"
+reset_repo
+render --marketplaces ". https://github.com/acme/tools.git" --plugins "darrow-ticket-to-pr@darrow tool@acme-tools"
+check "accepts a local and a URL marketplace" 0 "$code"
+contains "marketplaces keep their order" "      ARTIFICER_MARKETPLACES: . https://github.com/acme/tools.git" "$(cat "$workflow")"
+lint "workflow with other values passes actionlint" "$workflow"
+reset_repo
+run render-workflow --recipe /deliver --marketplaces . --plugins "tool@local"
+check "a recipe without a plugin namespace needs no matching plugin" 0 "$code"
+
+echo "render-workflow: refusals"
+reset_repo
+render
+render
+check "refuses to overwrite an existing workflow" 1 "$code"
+contains "names the existing file and the flag" "$workflow exists; pass --replace" "$err"
+render --replace --plugins "darrow-ticket-to-pr@darrow"
+check "--replace overwrites it" 0 "$code"
+contains "replaced file has the new plugins" $'ARTIFICER_PLUGINS: >-\n        darrow-ticket-to-pr@darrow\n      # Exact' "$(cat "$workflow")"
+
+reset_repo
+refuse() { # description expected-error args...
+  local description=$1 expected=$2
+  shift 2
+  run render-workflow "$@"
+  check "$description exits 2" 2 "$code"
+  contains "$description explains" "$expected" "$err"
+  if [[ -e "$workflow" ]]; then fail "$description writes no file"; else pass "$description writes no file"; fi
+}
+refuse "missing recipe" "--recipe is required" --marketplaces BjRo/darrow --plugins "$default_plugins"
+refuse "missing plugins" "--plugins is required" --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow
+refuse "missing marketplaces" "--marketplaces is required" --recipe /darrow-ticket-to-pr:ticket-to-pr --plugins "$default_plugins"
+refuse "unknown option" "unknown option: --model" --model x
+refuse "recipe without a slash" "invalid --recipe" --recipe darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow --plugins "$default_plugins"
+refuse "recipe with a YAML comment" "invalid --recipe" --recipe "/x:y #z" --marketplaces BjRo/darrow --plugins "x@y"
+refuse "recipe with colon space" "invalid --recipe" --recipe "/x:y a: b" --marketplaces BjRo/darrow --plugins "x@y"
+refuse "recipe with a newline" "invalid --recipe" --recipe $'/x:y\nevil: 1' --marketplaces BjRo/darrow --plugins "x@y"
+refuse "plugin without a marketplace" "invalid plugin: darrow-review" --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow --plugins "darrow-ticket-to-pr@darrow darrow-review"
+refuse "marketplace with a quote" "invalid marketplace" --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces "BjRo/darrow'" --plugins "$default_plugins"
+refuse "recipe plugin not installed" "the recipe needs plugin darrow-ticket-to-pr" --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow --plugins "darrow-review@darrow"
+refuse "missing toolchain file" "cannot read toolchain file" --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow --plugins "$default_plugins" --toolchain "$work/none.yml"
+run render-workflow --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow --plugins "$default_plugins" --toolchain steps.yml
+contains "a relative toolchain path is reported as absolute" "cannot read toolchain file: $repo/src/steps.yml" "$err"
+printf '  - name: x\n    run: echo\n' >"$work/indented.yml"
+refuse "indented toolchain" "toolchain steps must start at column 0" --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow --plugins "$default_plugins" --toolchain "$work/indented.yml"
+printf -- '- name: x\n\trun: echo\n' >"$work/tab.yml"
+refuse "toolchain with a tab" "toolchain file contains a tab" --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow --plugins "$default_plugins" --toolchain "$work/tab.yml"
+printf -- '- name: x\n  run: echo\n# <<< artificer toolchain <<<\n' >"$work/marker.yml"
+refuse "toolchain with a marker" "toolchain file contains a marker" --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow --plugins "$default_plugins" --toolchain "$work/marker.yml"
+: >"$work/empty.yml"
+refuse "empty toolchain" "toolchain file is empty" --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow --plugins "$default_plugins" --toolchain "$work/empty.yml"
+
+rm -rf "$work/plain"
+mkdir -p "$work/plain"
+(cd "$work/plain" && bash "$scripts/render-workflow" --recipe /x:y --marketplaces . --plugins x@y) >/dev/null 2>"$work/stderr"
+check "outside a Git repository exits 1" 1 "$?"
+contains "outside a Git repository explains" "not inside a Git repository" "$(cat "$work/stderr")"
+
+echo "ensure-labels"
+reset_repo
+: >"$CALLS"
+STUB_LABELS=$'bug\nArtificer:Ready\n' run ensure-labels
+check "exits 0" 0 "$code"
+check "reports each label" $'exists: artificer:ready\ncreated: artificer:claimed' "$out"
+calls=$(cat "$CALLS")
+contains "resolves the repository with gh" "gh repo view --json nameWithOwner --jq .nameWithOwner" "$calls"
+contains "lists labels of the repository" "gh label list --repo acme/widget" "$calls"
+contains "creates only the missing label" "gh label create artificer:claimed --repo acme/widget" "$calls"
+check "creates exactly one label" 1 "$(grep -c 'label create' "$CALLS")"
+: >"$CALLS"
+STUB_LABELS=$'artificer:ready\nartificer:claimed\n' run ensure-labels --repo other/repo
+check "both labels present: creates none" 0 "$(grep -c 'label create' "$CALLS")"
+contains "--repo skips the lookup" "gh label list --repo other/repo" "$(cat "$CALLS")"
+lacks "--repo makes no repo view call" "repo view" "$(cat "$CALLS")"
+STUB_LABELS='' STUB_GH_FAIL=1 run ensure-labels
+check "a failed listing exits 1" 1 "$code"
+contains "a failed listing relays gh's error" "HTTP 403" "$err"
+
+echo "check-secrets"
+: >"$CALLS"
+STUB_SECRETS=$'CLAUDE_CODE_OAUTH_TOKEN\nOTHER\n' run check-secrets
+check "exits 0" 0 "$code"
+check "reports presence only" $'present: CLAUDE_CODE_OAUTH_TOKEN\nmissing: ARTIFICER_GITHUB_TOKEN' "$out"
+contains "lists secret names with gh" "gh secret list --repo acme/widget --app actions --json name --jq .[].name" "$(cat "$CALLS")"
+STUB_SECRETS=$'CLAUDE_CODE_OAUTH_TOKEN\nARTIFICER_GITHUB_TOKEN\nANTHROPIC_API_KEY\n' run check-secrets
+check "both present" $'present: CLAUDE_CODE_OAUTH_TOKEN\npresent: ARTIFICER_GITHUB_TOKEN' "$(grep -v '^warning:' <<<"$out")"
+contains "warns about ANTHROPIC_API_KEY" "warning: ANTHROPIC_API_KEY exists as a repository secret" "$out"
+STUB_SECRETS='' STUB_GH_FAIL=1 run check-secrets --repo acme/widget
+check "a failed listing exits 1" 1 "$code"
+contains "a failed listing relays gh's error" "HTTP 403" "$err"
+lacks "a failed listing reports no missing secrets" "missing:" "$out"
+
+echo "secret boundary"
+for name in render-workflow ensure-labels check-secrets; do
+  body=$(cat "$scripts/$name")
+  lacks "$name never sets a secret" "secret set" "$body"
+  lacks "$name never reads a token variable" '$CLAUDE_CODE_OAUTH_TOKEN' "$body"
+done
+
+echo "manifests"
+claude_version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$plugin/.claude-plugin/plugin.json")
+codex_version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$plugin/.codex-plugin/plugin.json")
+check "manifest versions match" "$claude_version" "$codex_version"
+contains "skill has a Codex interface" "display_name:" "$(cat "$skill/agents/openai.yaml")"
+
+echo
+if [[ $failures -eq 0 ]]; then
+  echo "all tests passed"
+else
+  echo "$failures test(s) failed"
+  exit 1
+fi

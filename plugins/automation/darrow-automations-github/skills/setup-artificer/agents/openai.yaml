@@ -1,0 +1,4 @@
+interface:
+  display_name: "Setup Artificer"
+  short_description: "Install the Artificer issue-to-PR workflow"
+  default_prompt: "Use $setup-artificer to set up Artificer in this repository."
