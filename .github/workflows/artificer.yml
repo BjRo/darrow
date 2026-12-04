@@ -98,6 +98,7 @@ jobs:
           python-version: "3.13"
           enable-cache: true
           cache-dependency-glob: "plugins/**/uv.lock"
+          ignore-nothing-to-cache: true
 
       # The agent's commits go through the same pre-commit hook as local ones.
       # The hook needs Bun, shellcheck (preinstalled on ubuntu-latest) and the
