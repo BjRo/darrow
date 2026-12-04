@@ -92,8 +92,10 @@ apply labels. The workflow then:
    that knows the harness. Every 30 seconds the job log shows the agent's new
    messages and a line with the thread's status and item count.
 4. If the agent ends its turn before CI finishes, waits for the pull request's
-   required checks and asks the same session for its final result. The job log
-   follows this turn too.
+   required checks, or for all its checks when the repository requires none. It
+   waits at most 60 minutes. It then tells the same session whether the checks
+   passed, failed or are still running, and asks for its final result. The job
+   log follows this turn too.
 5. Lists the subagents the run started, in the job log and the run summary.
    When `ARTIFICER_TRANSCRIPT_DAYS` is above 0, it uploads the agent's full
    transcripts as a run artifact (see [Safety boundaries](#safety-boundaries)).
@@ -204,6 +206,10 @@ the issue has neither Artificer label.
   printed a secret, for example by listing its environment or Git config. The
   delivery is unaffected, and GitHub masks the secret in the job log. Rotate
   the secret anyway: it reached the agent's output.
+- **The agent reports CI as "still running after 60 minutes".** A check did not
+  finish within the wait. The agent decides the result, usually `blocked`, so
+  the run fails and names the pull request. Check that pull request's checks,
+  then finish it by hand or apply the label again.
 - **The job log shows only "waiting for the thread".** T3 has not created the
   recipe's thread yet. When the start fails, the step ends with T3's exit code
   and the failure comment names it.

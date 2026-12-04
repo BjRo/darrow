@@ -74,7 +74,7 @@ reset_fixture() {
   export RUN_URL="https://github.com/acme/widget/actions/runs/99"
   export GH_TOKEN=stub JOB_STATUS=success AGENT_EXIT=0 FOLLOW_UP_EXIT=
   export STUB_PR_URL="https://github.com/acme/widget/pull/8" STUB_SHA=abc123
-  export STUB_BRANCH=feat/7-widget STUB_CHECKS=ready STUB_CHECKS_EXIT=0
+  export STUB_BRANCH=feat/7-widget STUB_CHECKS=required STUB_BUCKETS=pass STUB_WATCH_EXIT=0 STUB_TIMED_OUT=
   export STUB_FOLLOW_UP='{"threadId":"t1","output":{"status":"delivered","prUrl":"https://github.com/acme/widget/pull/8","blocker":null}}'
   export STUB_T3_EXIT=0
   export STUB_LIST='[{"threadId":"t9"},{"threadId":"t1"}]'
@@ -100,11 +100,21 @@ case "$1 $2" in
       *) [[ -n "$STUB_PR_URL" ]] || { echo "no pull requests found" >&2; exit 1; }; echo "$STUB_PR_URL" ;;
     esac ;;
   "pr checks")
-    case "$*" in
-      *--watch*) exit "$STUB_CHECKS_EXIT" ;;
-      *) [[ "$STUB_CHECKS" == ready ]] || { echo "no required checks reported on the 'x' branch" >&2; exit 1; } ;;
-    esac ;;
+    # STUB_CHECKS: required, optional (none is required) or none (no checks yet).
+    [[ "$*" == *--watch* ]] && exit "$STUB_WATCH_EXIT"
+    [[ "$STUB_CHECKS" == none ]] && { echo "no checks reported on the 'x' branch" >&2; exit 1; }
+    [[ "$STUB_CHECKS" == optional && "$*" == *--required* ]] &&
+      { echo "no required checks reported on the 'x' branch" >&2; exit 1; }
+    # Stands in for the step's --jq: the checks' buckets, joined by spaces.
+    echo "$STUB_BUCKETS" ;;
 esac
+EOF
+  cat >"$work/bin/timeout" <<'EOF'
+#!/usr/bin/env bash
+printf 'timeout %s\n' "$*" >>"$CALLS"
+[[ -n "$STUB_TIMED_OUT" ]] && exit 124
+shift
+exec "$@"
 EOF
   cat >"$work/bin/t3" <<'EOF'
 #!/usr/bin/env bash
@@ -258,20 +268,20 @@ contains "claim swaps the labels" "gh issue edit $ISSUE_URL --remove-label artif
 contains "claim comments the run link" "gh issue comment $ISSUE_URL --body" "$calls"
 contains "claim comment has the run link" "$RUN_URL" "$calls"
 
-echo "required CI wait"
+echo "CI wait"
 reset_fixture
 result_json delivered "$STUB_PR_URL" "" >"$ARTIFICER_DIR/start.json"
-run_step "Wait for required CI"
+run_step "Wait for CI"
 check "typed result skips the wait" 0 $?
 check "typed result makes no calls" "" "$(cat "$CALLS")"
 
 reset_fixture
 echo '{"threadId":"t1","status":"completed"}' >"$ARTIFICER_DIR/start.json"
-run_step "Wait for required CI"
+run_step "Wait for CI"
 check "missing result: wait exits 0" 0 $?
 calls=$(cat "$CALLS")
 contains "finds the PR from the checkout branch" "gh pr view $STUB_BRANCH" "$calls"
-contains "waits for required checks" "gh pr checks $STUB_PR_URL --watch --required" "$calls"
+contains "waits for required checks with an upper bound" "timeout 60m gh pr checks $STUB_PR_URL --watch --fail-fast --required" "$calls"
 contains "sends the CI facts to the same thread" "t3 thread send t1 Required CI on abc123: passed. Submit the final result." "$calls"
 for flag in --wait --json --output-schema; do contains "follow-up passes $flag" "$flag" "$(grep 'thread send' "$CALLS")"; done
 contains "the watcher follows the follow-up turn" "t3 thread show t1" "$calls"
@@ -279,23 +289,51 @@ lacks "the follow-up watcher needs no thread lookup" "thread list" "$calls"
 contains "records the follow-up exit code" "exit_code=0" "$(cat "$GITHUB_OUTPUT")"
 check "stores the follow-up result" "delivered" "$(jq -r .output.status "$ARTIFICER_DIR/follow-up.json")"
 
-reset_fixture
-export STUB_CHECKS_EXIT=1
-echo '{"threadId":"t1"}' >"$ARTIFICER_DIR/start.json"
-run_step "Wait for required CI"
-contains "reports failing required CI" "Required CI on abc123: failed" "$(cat "$CALLS")"
+ci_wait() { # STUB_CHECKS STUB_BUCKETS STUB_WATCH_EXIT STUB_TIMED_OUT; prints the calls
+  reset_fixture
+  export STUB_CHECKS=$1 STUB_BUCKETS=$2 STUB_WATCH_EXIT=$3 STUB_TIMED_OUT=$4
+  echo '{"threadId":"t1"}' >"$ARTIFICER_DIR/start.json"
+  run_step "Wait for CI"
+  echo "exit=$?"
+  cat "$CALLS"
+}
+calls=$(ci_wait required "fail pass" 1 "")
+contains "reports failing required CI" "Required CI on abc123: failed. Submit" "$calls"
+calls=$(ci_wait required "cancel pass" 0 "")
+contains "a cancelled check counts as failed" "Required CI on abc123: failed. Submit" "$calls"
+
+calls=$(ci_wait optional "pass skipping" 0 "")
+contains "no required checks: the step succeeds" "exit=0" "$calls"
+contains "no required checks: waits for all checks" "timeout 60m gh pr checks $STUB_PR_URL --watch --fail-fast"$'\n' "$calls"
+check "no required checks: asks only once whether any are required" 1 "$(grep -c -- '--required' <<<"$calls")"
+contains "no required checks: tells the agent which checks it waited for" \
+  "CI on abc123 (no check is required, so Artificer waited for all checks): passed. Submit" "$calls"
+calls=$(ci_wait optional "fail pass" 1 "")
+contains "no required checks: reports a failing check" "waited for all checks): failed. Submit" "$calls"
+
+calls=$(ci_wait none "" 0 "")
+lacks "no checks at all: does not watch" "--watch" "$calls"
+check "no checks at all: retries for 5 minutes" 30 "$(grep -c -- '--required' <<<"$calls")"
+contains "no checks at all: says so" "CI on abc123: no checks were reported within 5 minutes. Submit" "$calls"
+
+calls=$(ci_wait required "pass pending" 0 1)
+contains "timeout: says the checks are still running" "Required CI on abc123: still running after 60 minutes. Submit" "$calls"
+calls=$(ci_wait required "pending" 1 "")
+contains "watch stopped early: says so" "Required CI on abc123: still running, but gh pr checks stopped watching (exit 1). Submit" "$calls"
+calls=$(ci_wait required "" 0 "")
+contains "unreadable outcome: says so" "Required CI on abc123: unknown, gh pr checks reported no outcome. Submit" "$calls"
 
 reset_fixture
 export STUB_T3_EXIT=2
 echo '{"threadId":"t1"}' >"$ARTIFICER_DIR/start.json"
-run_step "Wait for required CI"
+run_step "Wait for CI"
 check "follow-up exit code does not fail the step" 0 $?
 contains "records follow-up exit 2" "exit_code=2" "$(cat "$GITHUB_OUTPUT")"
 
 reset_fixture
 export STUB_PR_URL=""
 echo '{"threadId":"t1"}' >"$ARTIFICER_DIR/start.json"
-run_step "Wait for required CI"
+run_step "Wait for CI"
 check "missing PR fails the step" 1 $?
 contains "missing PR leaves a reason" "pull request" "$(cat "$ARTIFICER_DIR/reason" 2>/dev/null)"
 lacks "missing PR sends no follow-up" "thread send" "$(cat "$CALLS")"
@@ -350,9 +388,9 @@ check "watcher survives unreadable thread output" 0 "$code"
 contains "watcher with a thread id shows that thread" "t3 thread show t1" "$(cat "$CALLS")"
 
 echo "evidence"
-order=$(step_names | grep -nxF -e "Wait for required CI" -e "Collect the evidence" -e "Upload the transcripts" -e "Report the result" | cut -d: -f2 | paste -sd '|' -)
+order=$(step_names | grep -nxF -e "Wait for CI" -e "Collect the evidence" -e "Upload the transcripts" -e "Report the result" | cut -d: -f2 | paste -sd '|' -)
 check "evidence is collected and uploaded before the report" \
-  "Wait for required CI|Collect the evidence|Upload the transcripts|Report the result" "$order"
+  "Wait for CI|Collect the evidence|Upload the transcripts|Report the result" "$order"
 contains "evidence is collected after a failure too" "if: always()" "$(step_block "Collect the evidence")"
 upload=$(step_block "Upload the transcripts")
 contains "upload runs only after a clean scan" "if: always() && steps.evidence.outputs.upload == 'true'" "$upload"
@@ -489,6 +527,11 @@ result_json failed "$STUB_PR_URL" "required CI failed" >"$ARTIFICER_DIR/start.js
 run_step "Report the result"
 assert_failure "failed result with a pull request" $? "required CI failed"
 contains "failed result names the pull request" "Pull request: $STUB_PR_URL" "$(cat "$CALLS")"
+
+reset_fixture
+result_json blocked "$STUB_PR_URL" "CI is still running." >"$ARTIFICER_DIR/start.json"
+run_step "Report the result"
+contains "a blocker's own period is not doubled" "the agent reported blocked: CI is still running. Pull request:" "$(cat "$CALLS")"
 
 reset_fixture
 result_json delivered "" "" >"$ARTIFICER_DIR/start.json"
