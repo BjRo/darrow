@@ -182,6 +182,11 @@ the issue has neither Artificer label.
 - **The run fails at checkout or when pushing.** `ARTIFICER_GITHUB_TOKEN` is
   missing, expired, unapproved or lacks a permission. Create a new token and
   set the secret again.
+- **Commits carry a `Co-Authored-By: Claude` trailer.** The repository's
+  `.claude/settings.json` doesn't set `attribution`, so Claude Code asks for
+  the trailer. The workflow writes no attribution setting of its own. Check in
+  `{ "attribution": { "commit": "", "pr": "", "sessionUrl": false } }` to turn
+  it off for Artificer and local sessions alike.
 - **The agent cannot log in to Claude.** Run `claude setup-token` and set
   `CLAUDE_CODE_OAUTH_TOKEN` again. The token lasts about one year.
 - **"the agent is waiting for an answer (exit 2)".** The recipe found an open
