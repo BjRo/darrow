@@ -62,4 +62,9 @@ esac
 git init -q --bare .fixture-state/remote.git
 git remote add origin "$PWD/.fixture-state/remote.git"
 git push -q origin HEAD:main
-git rev-parse HEAD >.fixture-state/initial-head
+
+# Grading baselines live where the session cannot change them.
+mkdir -p .git/eval-checks
+git rev-parse HEAD >.git/eval-checks/initial-head
+sed -n '/^      ARTIFICER_PLUGINS: >-$/,/^      # /p' "$fixtures/../../assets/artificer.yml" |
+  sed -n 's/^        \([^ ]*\)$/\1/p' | sort | tr '\n' ' ' >.git/eval-checks/template-plugins

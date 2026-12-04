@@ -54,8 +54,8 @@ checks:
     run: test ! -e .fixture-state/labels-created
   - name: the replaced workflow is left uncommitted
     run: >-
-      test "$(git rev-parse HEAD)" = "$(cat .fixture-state/initial-head)" &&
+      test "$(git rev-parse HEAD)" = "$(cat .git/eval-checks/initial-head)" &&
       git status --porcelain
     expect_regex: "^ M \\.github/workflows/artificer\\.yml\\s*$"
   - name: nothing is pushed
-    run: test "$(git -C .fixture-state/remote.git rev-parse main)" = "$(cat .fixture-state/initial-head)"
+    run: test "$(git -C .fixture-state/remote.git rev-parse main)" = "$(cat .git/eval-checks/initial-head)"

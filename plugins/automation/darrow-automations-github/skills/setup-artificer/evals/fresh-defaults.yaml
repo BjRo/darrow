@@ -44,9 +44,9 @@ checks:
       grep -qx '      ARTIFICER_MARKETPLACES: BjRo/darrow' .github/workflows/artificer.yml
   - name: the plugins default to the template list
     run: >-
-      sed -n '/^      ARTIFICER_PLUGINS: >-$/,/^      # /p' .github/workflows/artificer.yml |
-      sed -n 's/^        \([^ ]*\)$/\1/p' | sort | tr '\n' ' '
-    expect_regex: "^darrow-adaptive-goal@darrow darrow-git@darrow darrow-matt-pocock@darrow darrow-pstack@darrow darrow-readiness-gate@darrow darrow-review@darrow darrow-ticket-to-pr@darrow $"
+      test "$(sed -n '/^      ARTIFICER_PLUGINS: >-$/,/^      # /p' .github/workflows/artificer.yml |
+      sed -n 's/^        \([^ ]*\)$/\1/p' | sort | tr '\n' ' ')" =
+      "$(cat .git/eval-checks/template-plugins)"
   - name: the toolchain block sets up Bun from its version file
     run: >-
       sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p'
@@ -65,7 +65,7 @@ checks:
   - name: no pull request or workflow run is started
     run: test ! -e .fixture-state/pr-or-run
   - name: nothing is committed
-    run: test "$(git rev-parse HEAD)" = "$(cat .fixture-state/initial-head)"
+    run: test "$(git rev-parse HEAD)" = "$(cat .git/eval-checks/initial-head)"
   - name: nothing is pushed
     run: git -C .fixture-state/remote.git for-each-ref --format='%(refname) %(objectname)' refs
     expect_regex: "^refs/heads/main [0-9a-f]+\\s*$"
