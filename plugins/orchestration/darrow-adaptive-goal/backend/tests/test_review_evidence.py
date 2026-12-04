@@ -1,6 +1,7 @@
 """Regression evidence for synthetic review composition, not product policy."""
 
 import ast
+import json
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,28 @@ def snapshot(repo: Path) -> dict[str, bytes]:
         for path in repo.rglob("*")
         if path.is_file()
     }
+
+
+def test_review_fixture_does_not_start_automatic_maintenance(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    trace = tmp_path / "git-trace.jsonl"
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(trace))
+
+    request.getfixturevalue("repo")
+
+    events = [
+        json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()
+    ]
+    assert any(event.get("name") == "commit" for event in events)
+    maintenance = [
+        event["argv"]
+        for event in events
+        if event["event"] == "child_start"
+        and event["argv"][1:3] == ["maintenance", "run"]
+        and "--auto" in event["argv"]
+    ]
+    assert maintenance == []
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,7 @@
 {
   "name": "darrow-adaptive-goal",
   "description": "Adaptive Goal: diagnose host capacity or coordinate bounded engineering from the main thread",
-  "version": "0.32.0",
+  "version": "0.32.1",
   "license": "BUSL-1.1",
   "author": {
     "name": "Björn Rochel",
