@@ -54,6 +54,11 @@
       "name": "darrow-documentation-drift",
       "source": "./plugins/task-recipe/darrow-documentation-drift",
       "description": "Check named documentation against authoritative sources and file one verified ticket per correction"
+    },
+    {
+      "name": "darrow-automations-github",
+      "source": "./plugins/automation/darrow-automations-github",
+      "description": "Set up Artificer, which delivers a labelled GitHub issue as a pull request from GitHub Actions"
     }
   ]
 }

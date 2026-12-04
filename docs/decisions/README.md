@@ -9,6 +9,10 @@ original authority and source commits. ADR-0014 replaces the separate-specificat
 and tracked-history obligations in ADR-0006, ADR-0007 and ADR-0010. Other clauses
 and statuses remain unchanged.
 
+"Departs from" marks a decision that makes a scoped exception to an earlier ADR
+for one component. The earlier ADR keeps its status and still applies
+elsewhere.
+
 ## Proposed
 
 <!-- prettier-ignore -->
@@ -32,8 +36,9 @@ and statuses remain unchanged.
 | [ADR-0014: Keep current documentation with its owner](ADR-0014-keep-current-documentation-with-its-owner.md) | Accepted | 2026-11-21 | Keep current rules with their owners, architectural rationale in ADRs, and completed investigations in Git history. | Partially replaces clauses in ADR-0006, ADR-0007 and ADR-0010 |
 | [ADR-0015: Curate upstream workflows and retire duplicate providers](ADR-0015-curate-upstream-workflows-and-retire-duplicate-providers.md) | Accepted | 2026-11-21 | Curate pinned MIT upstream workflows and retain Darrow-specific capabilities instead of maintaining duplicate standalone providers. | Amended: 2026-11-27 to retire `implement` |
 | [ADR-0016: Keep independent review separate from acceptance](ADR-0016-keep-independent-review-separate-from-acceptance.md) | Accepted | 2026-11-21 | Review standards and requested behavior independently, verify repairs against the original findings, and leave overall acceptance with the goal owner. | None |
-| [ADR-0017: Limit automation to authorized admission](ADR-0017-limit-automation-to-authorized-admission.md) | Accepted | 2026-11-21 | Limit recurring automation to admitting nominated work under an explicit grant. The original native session owns engineering execution and recovery. | None |
+| [ADR-0017: Limit automation to authorized admission](ADR-0017-limit-automation-to-authorized-admission.md) | Accepted | 2026-11-21 | Limit recurring automation to admitting nominated work under an explicit grant. The original native session owns engineering execution and recovery. | Departed from by: ADR-0019, for Artificer's failure path |
 | [ADR-0018: Run Claude Adaptive Goal without a native goal](ADR-0018-run-claude-adaptive-goal-without-a-native-goal.md) | Accepted | 2026-11-28 | On Claude Code, run Adaptive Goal in the main thread without a native goal, because a skill cannot start one there; Codex keeps native goal activation. | Partially supersedes: ADR-0012; Revisit when: Claude Code gives skills a documented way to start a goal in interactive, `claude -p` and Agent SDK sessions. |
+| [ADR-0019: Run the Artificer agent step through T3 Code](ADR-0019-run-the-artificer-agent-step-through-t3-code.md) | Accepted | 2026-12-03 | Run Artificer's agent step through T3 Code so that only that step knows the harness; swap only that step to `claude-code-action` if T3 cannot run on a runner. On failure, Artificer always releases its claim, which departs from ADR-0017. | Departs from: ADR-0017, for Artificer's failure path |
 
 ## Rejected
 
