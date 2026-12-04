@@ -77,6 +77,15 @@ reset_fixture() {
   export STUB_BRANCH=feat/7-widget STUB_CHECKS=ready STUB_CHECKS_EXIT=0
   export STUB_FOLLOW_UP='{"threadId":"t1","output":{"status":"delivered","prUrl":"https://github.com/acme/widget/pull/8","blocker":null}}'
   export STUB_T3_EXIT=0
+  export STUB_LIST='[{"threadId":"t9"},{"threadId":"t1"}]'
+  export STUB_SHOW='{"thread":{"status":"running","itemCount":3},"messages":[]}'
+  export SHOW_COUNT="$work/show-count" STUB_KILL_PIDFILE=
+  rm -f "$SHOW_COUNT"
+  export GITHUB_STEP_SUMMARY="$work/github/summary" ARTIFICER_TRANSCRIPT_DAYS=0
+  : >"$GITHUB_STEP_SUMMARY"
+  # Later steps run the watcher that this step writes.
+  step_script "Write the thread watcher" >"$work/write-watcher.sh"
+  bash --noprofile --norc -eo pipefail "$work/write-watcher.sh"
 }
 
 make_stubs() {
@@ -100,6 +109,15 @@ EOF
   cat >"$work/bin/t3" <<'EOF'
 #!/usr/bin/env bash
 printf 't3 %s\n' "$*" >>"$CALLS"
+case "$1 $2" in
+  "thread list" | "thread show")
+    # From the watcher's second poll on, end the process it watches.
+    count=$(($(cat "$SHOW_COUNT" 2>/dev/null || echo 0) + 1))
+    echo "$count" >"$SHOW_COUNT"
+    if [[ -n "$STUB_KILL_PIDFILE" && $count -ge 2 ]]; then kill "$(cat "$STUB_KILL_PIDFILE")" 2>/dev/null; fi
+    if [[ "$2" == list ]]; then echo "$STUB_LIST"; else echo "$STUB_SHOW"; fi
+    exit 0 ;;
+esac
 echo "$STUB_FOLLOW_UP"
 exit "$STUB_T3_EXIT"
 EOF
@@ -153,12 +171,23 @@ contains "the OAuth token is passed to t3 serve" 'CLAUDE_CODE_OAUTH_TOKEN="$oaut
 
 echo "agent step"
 contains "t3 serve stdout goes to a file" '> "$ARTIFICER_DIR/t3-serve.log" 2>&1 &' "$agent_script"
-lacks "no step prints the t3 serve log" "t3-serve.log" "$(grep -v '> "$ARTIFICER_DIR/t3-serve.log"' "$template")"
+serve_log_reads='pairing=$(sed -n '"'s/^Token: //p'"' "$ARTIFICER_DIR/t3-serve.log" | head -n 1)'
+contains "agent step reads only the pairing token from the serve log" "$serve_log_reads" "$agent_script"
+lacks "no step prints the t3 serve log" "t3-serve.log" \
+  "$(grep -vF -e '> "$ARTIFICER_DIR/t3-serve.log"' -e "$serve_log_reads" "$template")"
+contains "agent step masks the pairing token" 'echo "::add-mask::$pairing"' "$agent_script"
+secret_values=$(sed -n '/umask 077/,/secret-values"/p' <<<"$agent_script")
+for value in '"$oauth_token"' '"$GH_TOKEN"' '"$pairing"' "x-access-token:%s"; do
+  contains "secret scan list has $value" "$value" "$secret_values"
+done
 contains "agent step adds the project" 't3 project add' "$agent_script"
 contains "agent step starts the recipe thread" 't3 thread start . "$ARTIFICER_RECIPE $ISSUE_URL"' "$agent_script"
 for flag in '--provider "$ARTIFICER_PROVIDER"' '--model "$ARTIFICER_MODEL"' '--wait' '--json' '--output-schema'; do
   contains "thread start passes $flag" "$flag" "$agent_script"
 done
+contains "the recipe runs in the background" '--output-schema "$ARTIFICER_DIR/schema.json" > "$ARTIFICER_DIR/start.json" &' "$agent_script"
+contains "the watcher follows the recipe" $'start_pid=$!\n"$ARTIFICER_DIR/watch-thread" "$start_pid"\nwait "$start_pid"\ncode=$?' "$agent_script"
+check "the agent step is the only writer of harness evidence" 1 "$(grep -c 'cat > "$ARTIFICER_DIR/harness-evidence"' "$template")"
 contains "agent step installs the configured plugins" 'for plugin in $ARTIFICER_PLUGINS' "$agent_script"
 
 echo "template values and installs"
@@ -170,6 +199,7 @@ packages=$(sed -n 's/^      ARTIFICER_CLI_PACKAGES: //p' "$template")
 if [[ "$packages" =~ (^|\ )t3@[0-9]+\.[0-9]+\.[0-9]+(\ |$) ]]; then pass "T3 is pinned"; else fail "T3 is pinned ($packages)"; fi
 if [[ "$packages" =~ @anthropic-ai/claude-code@[0-9]+\.[0-9]+\.[0-9]+(\ |$) ]]; then pass "Claude Code is pinned"; else fail "Claude Code is pinned ($packages)"; fi
 contains "npm downloads are cached" "path: ~/.npm" "$(step_block "Cache npm downloads")"
+contains "transcript upload is off by default" '      ARTIFICER_TRANSCRIPT_DAYS: "0"' "$text"
 contains "toolchain block start marker" "# >>> artificer toolchain >>>" "$text"
 contains "toolchain block end marker" "# <<< artificer toolchain <<<" "$text"
 toolchain=$(sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p' "$template")
@@ -244,6 +274,8 @@ contains "finds the PR from the checkout branch" "gh pr view $STUB_BRANCH" "$cal
 contains "waits for required checks" "gh pr checks $STUB_PR_URL --watch --required" "$calls"
 contains "sends the CI facts to the same thread" "t3 thread send t1 Required CI on abc123: passed. Submit the final result." "$calls"
 for flag in --wait --json --output-schema; do contains "follow-up passes $flag" "$flag" "$(grep 'thread send' "$CALLS")"; done
+contains "the watcher follows the follow-up turn" "t3 thread show t1" "$calls"
+lacks "the follow-up watcher needs no thread lookup" "thread list" "$calls"
 contains "records the follow-up exit code" "exit_code=0" "$(cat "$GITHUB_OUTPUT")"
 check "stores the follow-up result" "delivered" "$(jq -r .output.status "$ARTIFICER_DIR/follow-up.json")"
 
@@ -267,6 +299,134 @@ run_step "Wait for required CI"
 check "missing PR fails the step" 1 $?
 contains "missing PR leaves a reason" "pull request" "$(cat "$ARTIFICER_DIR/reason" 2>/dev/null)"
 lacks "missing PR sends no follow-up" "thread send" "$(cat "$CALLS")"
+
+echo "thread watcher"
+# Start a process for the watcher to follow. Its parent subshell reaps it when
+# the t3 stub ends it, so it leaves no zombie that still answers kill -0.
+watch() { # [thread-id]; the stub's second "thread show" ends the process
+  local pidfile="$work/target.pid"
+  rm -f "$pidfile"
+  (
+    /bin/sleep 30 &
+    echo $! >"$pidfile"
+    wait
+  ) 2>/dev/null &
+  while [[ ! -s "$pidfile" ]]; do /bin/sleep 0.05; done
+  export STUB_KILL_PIDFILE=$pidfile
+  (cd "$work/checkout" && PATH="$work/bin:$PATH" "$ARTIFICER_DIR/watch-thread" "$(cat "$pidfile")" "$@") \
+    >"$work/stdout" 2>"$work/stderr"
+  code=$?
+  wait
+}
+reset_fixture
+check "the watcher step writes an executable script" yes "$([[ -x "$ARTIFICER_DIR/watch-thread" ]] && echo yes)"
+export STUB_SHOW='{"thread":{"status":"running","itemCount":12},"messages":[{"role":"user","runId":"r1","text":"/recipe issue 7"},{"role":"assistant","runId":"r1","text":"Reading the issue.\n::warning::injected"}]}'
+watch
+check "watcher exits 0" 0 "$code"
+out=$(cat "$work/stdout")
+contains "watcher finds the project's newest thread" "watching thread t9" "$out"
+contains "watcher prints the user message" $'--- user\n/recipe issue 7' "$out"
+contains "watcher prints the assistant message" $'--- assistant\nReading the issue.' "$out"
+check "watcher prints each message once" 1 "$(grep -c '^--- assistant$' "$work/stdout")"
+contains "watcher prints the thread status" "running, 12 items" "$out"
+shows=$(grep -c 'thread show t9' "$CALLS")
+if ((shows >= 2)); then pass "watcher polls while the process runs and once after"; else fail "watcher polls while the process runs and once after ($shows shows)"; fi
+stop_line=$(grep -m1 '^::stop-commands::' "$work/stdout")
+token=${stop_line#::stop-commands::}
+if [[ ${#token} -ge 32 ]]; then pass "watcher stops workflow commands with a random token"; else fail "watcher stops workflow commands with a random token ($stop_line)"; fi
+contains "agent text prints between stop and resume" $'::warning::injected\n::'"$token"'::' "$out"
+
+reset_fixture
+export STUB_LIST='[]'
+watch
+check "watcher without a thread exits 0" 0 "$code"
+contains "watcher reports that it waits for the thread" "waiting for the thread" "$(cat "$work/stdout")"
+lacks "watcher shows no thread before one exists" "thread show" "$(cat "$CALLS")"
+
+reset_fixture
+export STUB_SHOW='not json'
+watch t1
+check "watcher survives unreadable thread output" 0 "$code"
+contains "watcher with a thread id shows that thread" "t3 thread show t1" "$(cat "$CALLS")"
+
+echo "evidence"
+order=$(step_names | grep -nxF -e "Wait for required CI" -e "Collect the evidence" -e "Upload the transcripts" -e "Report the result" | cut -d: -f2 | paste -sd '|' -)
+check "evidence is collected and uploaded before the report" \
+  "Wait for required CI|Collect the evidence|Upload the transcripts|Report the result" "$order"
+contains "evidence is collected after a failure too" "if: always()" "$(step_block "Collect the evidence")"
+upload=$(step_block "Upload the transcripts")
+contains "upload runs only after a clean scan" "if: always() && steps.evidence.outputs.upload == 'true'" "$upload"
+contains "upload keeps the transcripts for the configured days" 'retention-days: ${{ env.ARTIFICER_TRANSCRIPT_DAYS }}' "$upload"
+contains "upload takes only the transcript copy" 'path: ${{ env.ARTIFICER_DIR }}/transcripts' "$upload"
+
+# The agent step writes harness-evidence; run its heredoc against a fake home.
+awk '/^cat > "\$ARTIFICER_DIR\/harness-evidence" <<'"'EOF'"'$/ { inside = 1; next } inside && /^EOF$/ { exit } inside { print }' \
+  <<<"$agent_script" >"$work/harness-evidence"
+chmod +x "$work/harness-evidence"
+home="$work/home"
+rm -rf "$home"
+mkdir -p "$home/.claude/projects/-ws/s1/subagents"
+echo '{"agentType":"darrow-review:review-reader","description":"Standards review","spawnDepth":2,"finished":true}' \
+  >"$home/.claude/projects/-ws/s1/subagents/agent-a.meta.json"
+echo '{"type":"user"}' >"$home/.claude/projects/-ws/s1.jsonl"
+evidence=$(HOME="$home" "$work/harness-evidence" "$work/copy")
+contains "harness evidence lists each subagent" "- darrow-review:review-reader: Standards review (depth 2, finished)" "$evidence"
+check "harness evidence copies the transcripts" '{"type":"user"}' "$(cat "$work/copy/-ws/s1.jsonl" 2>&1)"
+mkdir -p "$work/empty-home/.claude/projects"
+contains "harness evidence says when no subagents ran" "No subagents ran." "$(HOME="$work/empty-home" "$work/harness-evidence")"
+contains "harness evidence says when there are no transcripts" "No Claude Code transcripts found" "$(HOME="$work/no-home" "$work/harness-evidence" "$work/no-copy")"
+check "no transcripts: nothing to copy" no "$([[ -e "$work/no-copy" ]] && echo yes || echo no)"
+
+fake_evidence() { # write a harness-evidence stub that copies one transcript line
+  cat >"$ARTIFICER_DIR/harness-evidence" <<EOF
+#!/usr/bin/env bash
+echo "- reviewer: Standards review (depth 2, finished)"
+if [ -n "\${1:-}" ]; then mkdir -p "\$1"; echo '$1' >"\$1/session.jsonl"; fi
+EOF
+  chmod +x "$ARTIFICER_DIR/harness-evidence"
+}
+
+reset_fixture
+run_step "Collect the evidence"
+check "no recipe: evidence exits 0" 0 $?
+contains "no recipe: says there is no evidence" "no evidence" "$(cat "$work/stdout")"
+
+reset_fixture
+fake_evidence "clean transcript"
+printf 'secret-one\nsecret-two\n' >"$ARTIFICER_DIR/secret-values"
+run_step "Collect the evidence"
+check "transcripts off: evidence exits 0" 0 $?
+contains "evidence prints the subagents" "- reviewer: Standards review" "$(cat "$work/stdout")"
+contains "evidence adds the subagents to the step summary" "- reviewer: Standards review" "$(cat "$GITHUB_STEP_SUMMARY")"
+lacks "transcripts off: no upload" "upload=true" "$(cat "$GITHUB_OUTPUT")"
+check "transcripts off: no copy" no "$([[ -e "$ARTIFICER_DIR/transcripts" ]] && echo yes || echo no)"
+
+reset_fixture
+export ARTIFICER_TRANSCRIPT_DAYS=7
+fake_evidence "clean transcript"
+printf 'secret-one\nsecret-two\n' >"$ARTIFICER_DIR/secret-values"
+run_step "Collect the evidence"
+check "clean transcripts: evidence exits 0" 0 $?
+contains "clean transcripts are uploaded" "upload=true" "$(cat "$GITHUB_OUTPUT")"
+check "clean transcripts are copied for the upload" "clean transcript" "$(cat "$ARTIFICER_DIR/transcripts/session.jsonl" 2>&1)"
+
+reset_fixture
+export ARTIFICER_TRANSCRIPT_DAYS=7
+fake_evidence "tool output with secret-two inside"
+printf 'secret-one\nsecret-two\n' >"$ARTIFICER_DIR/secret-values"
+run_step "Collect the evidence"
+check "leaking transcript: evidence exits 0" 0 $?
+lacks "leaking transcript is not uploaded" "upload=true" "$(cat "$GITHUB_OUTPUT")"
+contains "leaking transcript warns" "contains a secret value" "$(cat "$work/stdout")"
+lacks "the warning does not repeat the secret" "secret-two" "$(cat "$work/stdout")"
+check "leaking transcript copy is deleted" no "$([[ -e "$ARTIFICER_DIR/transcripts" ]] && echo yes || echo no)"
+
+reset_fixture
+export ARTIFICER_TRANSCRIPT_DAYS=7
+fake_evidence "clean transcript"
+run_step "Collect the evidence"
+lacks "no secret list: no upload" "upload=true" "$(cat "$GITHUB_OUTPUT")"
+contains "no secret list: warns" "No secret values to scan" "$(cat "$work/stdout")"
 
 echo "report"
 reset_fixture

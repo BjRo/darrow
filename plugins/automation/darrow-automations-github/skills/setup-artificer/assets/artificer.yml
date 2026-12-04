@@ -48,6 +48,12 @@ jobs:
         darrow-matt-pocock@darrow
       # Exact versions of T3 and the harness CLI.
       ARTIFICER_CLI_PACKAGES: t3@0.1.13 @anthropic-ai/claude-code@2.1.335
+      # Days to keep the agent's full transcripts as a run artifact; 0 uploads
+      # none. Anyone who can read the repository can download them: on a public
+      # repository, any signed-in GitHub user. A transcript that contains a
+      # secret value is never uploaded. setup-artificer keeps this value when it
+      # replaces the workflow.
+      ARTIFICER_TRANSCRIPT_DAYS: "0"
       ISSUE_URL: ${{ github.event.issue.html_url }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       DO_NOT_TRACK: "1"
@@ -130,6 +136,61 @@ jobs:
           }
           EOF
 
+      - name: Write the thread watcher
+        run: |
+          mkdir -p "$ARTIFICER_DIR"
+          cat > "$ARTIFICER_DIR/watch-thread" <<'EOF'
+          #!/usr/bin/env bash
+          # watch-thread <pid> [thread-id]
+          # While process <pid> runs, prints the thread's new messages and a status
+          # line every ARTIFICER_POLL_SECONDS (default 30), then once more after it
+          # ends. Without a thread id, it watches the project's newest thread.
+          # Always exits 0, so watching never fails the run.
+          set -uo pipefail
+          pid=$1
+          thread=${2:-}
+          interval=${ARTIFICER_POLL_SECONDS:-30}
+          seen="$ARTIFICER_DIR/seen-messages"
+          touch "$seen"
+          # The agent writes the message text, so workflow commands stay off
+          # while it prints.
+          stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+
+          report() {
+            local show msg key
+            if [ -z "$thread" ]; then
+              thread=$(t3 thread list --project . --base-dir "$T3_BASE" --json 2> /dev/null |
+                jq -r '.[0].threadId // empty' 2> /dev/null) || thread=
+              if [ -z "$thread" ]; then
+                echo "[artificer $(date -u +%H:%M:%S)] waiting for the thread"
+                return
+              fi
+              echo "[artificer] watching thread $thread"
+            fi
+            show=$(t3 thread show "$thread" --messages 50 --base-dir "$T3_BASE" --json 2> /dev/null) || show='{}'
+            while IFS= read -r msg; do
+              key=$(printf '%s' "$msg" | cksum)
+              grep -qxF "$key" "$seen" && continue
+              printf '%s\n' "$key" >> "$seen"
+              echo "::stop-commands::$stop"
+              jq -r '"--- \(.role)\n\(.text)"' <<< "$msg"
+              echo "::$stop::"
+            done < <(jq -c '.messages[]?' <<< "$show" 2> /dev/null)
+            echo "[artificer $(date -u +%H:%M:%S)] $(jq -r '"\(.thread.status // "unknown"), \(.thread.itemCount // "?") items"' <<< "$show" 2> /dev/null)"
+          }
+
+          while kill -0 "$pid" 2> /dev/null; do
+            report
+            for _ in $(seq "$interval"); do
+              kill -0 "$pid" 2> /dev/null || break
+              sleep 1
+            done
+          done
+          report
+          exit 0
+          EOF
+          chmod +x "$ARTIFICER_DIR/watch-thread"
+
       - name: Run the recipe (agent step)
         id: agent
         env:
@@ -154,7 +215,6 @@ jobs:
           # stdout carries a one-time pairing token: keep it out of the job log.
           CLAUDE_CODE_OAUTH_TOKEN="$oauth_token" nohup t3 serve --base-dir "$T3_BASE" --port 3773 --no-browser "$GITHUB_WORKSPACE" \
             > "$ARTIFICER_DIR/t3-serve.log" 2>&1 &
-          unset oauth_token
           for _ in $(seq 1 60); do
             [ -f "$T3_BASE/userdata/server-runtime.json" ] && break
             sleep 1
@@ -164,12 +224,66 @@ jobs:
             echo "T3 started without the managed policy" >&2
             exit 1
           fi
+
+          # Mask the pairing token in case it reaches the log. The transcript scan
+          # in "Collect the evidence" looks for it and both secrets, including the
+          # Base64 form that actions/checkout stores in the Git config.
+          pairing=
+          for _ in $(seq 1 10); do
+            pairing=$(sed -n 's/^Token: //p' "$ARTIFICER_DIR/t3-serve.log" | head -n 1)
+            [ -n "$pairing" ] && break
+            sleep 1
+          done
+          if [ -n "$pairing" ]; then
+            echo "::add-mask::$pairing"
+          else
+            echo "::warning::Could not find the T3 pairing token to mask and scan for"
+          fi
+          (
+            umask 077
+            printf '%s\n' "$oauth_token" "$GH_TOKEN" "$pairing" \
+              "$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')" |
+              grep -v '^$' > "$ARTIFICER_DIR/secret-values"
+          )
+          unset oauth_token pairing
+
+          # Lists the subagents the run started and copies Claude Code's
+          # transcripts, for the harness-neutral "Collect the evidence" step.
+          cat > "$ARTIFICER_DIR/harness-evidence" <<'EOF'
+          #!/usr/bin/env bash
+          # harness-evidence [copy-dir]
+          set -uo pipefail
+          projects="$HOME/.claude/projects"
+          if [ ! -d "$projects" ]; then
+            echo "No Claude Code transcripts found in $projects."
+            exit 0
+          fi
+          metas=$(find "$projects" -path '*/subagents/*.meta.json' | sort)
+          if [ -z "$metas" ]; then
+            echo "No subagents ran."
+          else
+            echo "Subagents the run started:"
+            while IFS= read -r meta; do
+              jq -r '"- \(.agentType // "unknown"): \(.description // "no description") (depth \(.spawnDepth // "?"), \(if .finished then "finished" else "not finished" end))"' "$meta" 2> /dev/null
+            done <<< "$metas"
+          fi
+          if [ -n "${1:-}" ]; then
+            mkdir -p "$1"
+            cp -R "$projects/." "$1/"
+          fi
+          EOF
+          chmod +x "$ARTIFICER_DIR/harness-evidence"
+
           t3 project add "$GITHUB_WORKSPACE" --base-dir "$T3_BASE" --title Artificer
 
+          # The watcher prints the thread's progress while the recipe runs.
           set +e
           t3 thread start . "$ARTIFICER_RECIPE $ISSUE_URL" --base-dir "$T3_BASE" \
             --provider "$ARTIFICER_PROVIDER" --model "$ARTIFICER_MODEL" \
-            --wait --json --output-schema "$ARTIFICER_DIR/schema.json" > "$ARTIFICER_DIR/start.json"
+            --wait --json --output-schema "$ARTIFICER_DIR/schema.json" > "$ARTIFICER_DIR/start.json" &
+          start_pid=$!
+          "$ARTIFICER_DIR/watch-thread" "$start_pid"
+          wait "$start_pid"
           code=$?
           set -e
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
@@ -213,11 +327,54 @@ jobs:
 
           set +e
           t3 thread send "$thread" "Required CI on $sha: $result. Submit the final result." --base-dir "$T3_BASE" \
-            --wait --json --output-schema "$ARTIFICER_DIR/schema.json" > "$ARTIFICER_DIR/follow-up.json"
+            --wait --json --output-schema "$ARTIFICER_DIR/schema.json" > "$ARTIFICER_DIR/follow-up.json" &
+          send_pid=$!
+          "$ARTIFICER_DIR/watch-thread" "$send_pid" "$thread"
+          wait "$send_pid"
           code=$?
           set -e
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           echo "t3 thread send exited $code"
+
+      - name: Collect the evidence
+        id: evidence
+        if: always()
+        run: |
+          dir=${ARTIFICER_DIR:-/nonexistent}
+          if [ ! -x "$dir/harness-evidence" ]; then
+            echo "The recipe did not start, so there is no evidence to collect."
+            exit 0
+          fi
+          copy=
+          [ "${ARTIFICER_TRANSCRIPT_DAYS:-0}" = 0 ] || copy=$dir/transcripts
+
+          # Subagent descriptions come from the agent: no workflow commands.
+          stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          echo "::stop-commands::$stop"
+          "$dir/harness-evidence" ${copy:+"$copy"} | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          echo "::$stop::"
+
+          [ -n "$copy" ] || exit 0
+          if [ ! -d "$copy" ]; then
+            echo "No transcripts to upload."
+          elif [ ! -s "$dir/secret-values" ]; then
+            echo "::warning::No secret values to scan the transcripts for; skipping the upload."
+          elif grep -rqFf "$dir/secret-values" "$copy"; then
+            echo "::warning::A transcript contains a secret value; skipping the upload."
+          else
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+            echo "No secret values found; uploading the transcripts for $ARTIFICER_TRANSCRIPT_DAYS days."
+            exit 0
+          fi
+          rm -rf "$copy"
+
+      - name: Upload the transcripts
+        if: always() && steps.evidence.outputs.upload == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: artificer-transcripts-issue-${{ github.event.issue.number }}-attempt-${{ github.run_attempt }}
+          path: ${{ env.ARTIFICER_DIR }}/transcripts
+          retention-days: ${{ env.ARTIFICER_TRANSCRIPT_DAYS }}
 
       - name: Report the result
         if: always()
