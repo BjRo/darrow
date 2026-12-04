@@ -289,7 +289,7 @@ jobs:
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           echo "t3 thread start exited $code"
 
-      - name: Wait for required CI
+      - name: Wait for CI
         id: ci
         if: steps.agent.outputs.exit_code == '0'
         env:
@@ -310,23 +310,45 @@ jobs:
           fi
           sha=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
 
-          # Required checks can take a moment to appear after the push.
+          # Checks can take a moment to appear after the push. Wait for the
+          # required ones; when the repository requires none, wait for all.
+          scope=
           for _ in $(seq 1 30); do
-            if checks=$(gh pr checks "$pr" --required 2>&1); then break; fi
-            case $checks in
-              *"no required checks reported"* | *"no checks reported"*) sleep 10 ;;
-              *) break ;;
-            esac
+            if gh pr checks "$pr" --required --json name > /dev/null 2>&1; then scope=--required; break; fi
+            if gh pr checks "$pr" --json name > /dev/null 2>&1; then scope=all; break; fi
+            sleep 10
           done
 
-          set +e
-          gh pr checks "$pr" --watch --required
-          checks_exit=$?
-          set -e
-          if [ "$checks_exit" -eq 0 ]; then result=passed; else result="failed (gh pr checks exited $checks_exit)"; fi
+          minutes=60
+          subject=
+          case $scope in
+            --required) subject="Required CI on $sha" ;;
+            all) subject="CI on $sha (no check is required, so Artificer waited for all checks)"; scope= ;;
+          esac
+          if [ -z "$subject" ]; then
+            result="CI on $sha: no checks were reported within 5 minutes"
+          else
+            echo "Waiting up to $minutes minutes: $subject"
+            set +e
+            timeout "${minutes}m" gh pr checks "$pr" --watch --fail-fast $scope > /dev/null 2>&1
+            watch_exit=$?
+            set -e
+            gh pr checks "$pr" $scope || true
+            buckets=$(gh pr checks "$pr" $scope --json bucket --jq '[.[].bucket] | unique | join(" ")') || buckets=
+            case " $buckets " in
+              *" fail "* | *" cancel "*) outcome=failed ;;
+              *" pending "*)
+                if [ "$watch_exit" -eq 124 ]; then outcome="still running after $minutes minutes"
+                else outcome="still running, but gh pr checks stopped watching (exit $watch_exit)"; fi ;;
+              "  ") outcome="unknown, gh pr checks reported no outcome" ;;
+              *) outcome=passed ;;
+            esac
+            result="$subject: $outcome"
+          fi
+          echo "$result"
 
           set +e
-          t3 thread send "$thread" "Required CI on $sha: $result. Submit the final result." --base-dir "$T3_BASE" \
+          t3 thread send "$thread" "$result. Submit the final result." --base-dir "$T3_BASE" \
             --wait --json --output-schema "$ARTIFICER_DIR/schema.json" > "$ARTIFICER_DIR/follow-up.json" &
           send_pid=$!
           "$ARTIFICER_DIR/watch-thread" "$send_pid" "$thread"
@@ -395,6 +417,7 @@ jobs:
           status=$(jq -r '.status // empty' <<< "$output")
           pr_url=$(jq -r '.prUrl // empty' <<< "$output")
           blocker=$(jq -r '.blocker // empty' <<< "$output")
+          blocker=${blocker%.}
 
           reason=
           if [ -s "$dir/reason" ]; then

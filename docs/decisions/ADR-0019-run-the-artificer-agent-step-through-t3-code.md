@@ -54,6 +54,10 @@ checks with `gh pr checks <pr> --watch --required`. It then asks the same
 thread for the result with `t3 thread send`. The original session keeps
 ownership of completion, as ADR-0017 requires
 ([#395](https://github.com/BjRo/darrow/issues/395#issuecomment-7383546533)).
+When the repository requires no checks, the workflow waits for all of the pull
+request's checks instead. It waits at most 60 minutes and tells the session
+whether the checks passed, failed or are still running, or that none were
+reported ([#417](https://github.com/BjRo/darrow/issues/417)).
 
 If T3 cannot run headless on a GitHub runner, the fallback swaps only the agent
 step to `claude-code-action`. The bookkeeping steps stay unchanged.
