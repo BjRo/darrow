@@ -98,6 +98,15 @@ jobs:
           python-version: "3.13"
           enable-cache: true
           cache-dependency-glob: "plugins/**/uv.lock"
+
+      # The agent's commits go through the same pre-commit hook as local ones.
+      # The hook needs Bun, shellcheck (preinstalled on ubuntu-latest) and the
+      # dev dependencies.
+      - name: Install dependencies and the Git hooks
+        run: |
+          shellcheck --version
+          bun install --frozen-lockfile
+          bun run hooks:install
       # <<< artificer toolchain <<<
 
       - name: Cache npm downloads
