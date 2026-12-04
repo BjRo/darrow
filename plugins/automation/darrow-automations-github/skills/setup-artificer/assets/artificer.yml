@@ -54,6 +54,7 @@ jobs:
       # secret value is never uploaded. setup-artificer keeps this value when it
       # replaces the workflow.
       ARTIFICER_TRANSCRIPT_DAYS: "0"
+      ARTIFICER_QUIET_SECONDS: "300"
       ISSUE_URL: ${{ github.event.issue.html_url }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       DO_NOT_TRACK: "1"
@@ -142,27 +143,40 @@ jobs:
           cat > "$ARTIFICER_DIR/watch-thread" <<'EOF'
           #!/usr/bin/env bash
           # watch-thread <pid> [thread-id]
-          # While process <pid> runs, prints the thread's new messages and a status
-          # line every ARTIFICER_POLL_SECONDS (default 30), then once more after it
-          # ends. Without a thread id, it watches the project's newest thread.
+          # Polls every ARTIFICER_POLL_SECONDS (default 30). Prints new messages,
+          # status changes, quiet reminders and a final status after <pid> ends.
+          # Without a thread id, it watches the project's newest thread.
           # Always exits 0, so watching never fails the run.
           set -uo pipefail
           pid=$1
           thread=${2:-}
           interval=${ARTIFICER_POLL_SECONDS:-30}
+          quiet=${ARTIFICER_QUIET_SECONDS:-300}
+          case $quiet in '' | *[!0-9]*) quiet=300 ;; esac
+          waiting=0
+          previous_status=
+          last_message=
+          last_status=
           seen="$ARTIFICER_DIR/seen-messages"
           touch "$seen"
-          # The agent writes the message text, so workflow commands stay off
-          # while it prints.
-          stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 
           report() {
-            local show msg key
+            local show msg key stamp prefix now status count silence duration
+            now=$(date +%s)
+            last_message=${last_message:-$now}
+            last_status=${last_status:-$now}
+            stamp=$(date -u +%H:%M:%S)
             if [ -z "$thread" ]; then
               thread=$(t3 thread list --project . --base-dir "$T3_BASE" --json 2> /dev/null |
                 jq -r '.[0].threadId // empty' 2> /dev/null) || thread=
               if [ -z "$thread" ]; then
-                echo "[artificer $(date -u +%H:%M:%S)] waiting for the thread"
+                if [ "$waiting" -eq 0 ]; then
+                  echo "[artificer] waiting for the thread"
+                  waiting=1
+                fi
+                if [ "${1:-}" = final ]; then
+                  printf '%s · thread unavailable\n' "$stamp"
+                fi
                 return
               fi
               echo "[artificer] watching thread $thread"
@@ -172,11 +186,36 @@ jobs:
               key=$(printf '%s' "$msg" | cksum)
               grep -qxF "$key" "$seen" && continue
               printf '%s\n' "$key" >> "$seen"
-              echo "::stop-commands::$stop"
-              jq -r '"--- \(.role)\n\(.text)"' <<< "$msg"
-              echo "::$stop::"
+              last_message=$now
+              prefix="$stamp │ "
+              if [ "$(jq -r '.role' <<< "$msg")" = user ]; then
+                if [ ! -f "$ARTIFICER_DIR/prompt-shown" ]; then
+                  prefix='[artificer] prompt: '
+                  touch "$ARTIFICER_DIR/prompt-shown"
+                else
+                  prefix="$stamp ▶ you: "
+                fi
+              fi
+              # Prefix every physical line, including CR-separated lines, so
+              # agent text cannot start a GitHub workflow command.
+              jq -r --arg prefix "$prefix" '
+                .text | gsub("\r\n?"; "\n") | split("\n") | to_entries[] |
+                (if .key == 0 then $prefix else "         │ " end) + .value
+              ' <<< "$msg"
             done < <(jq -c '.messages[]?' <<< "$show" 2> /dev/null)
-            echo "[artificer $(date -u +%H:%M:%S)] $(jq -r '"\(.thread.status // "unknown"), \(.thread.itemCount // "?") items"' <<< "$show" 2> /dev/null)"
+            status=$(jq -r '.thread.status // "unknown" | gsub("[\r\n]"; " ")' <<< "$show" 2> /dev/null) || status=unknown
+            count=$(jq -r '.thread.itemCount // "?" | tostring | gsub("[\r\n]"; " ")' <<< "$show" 2> /dev/null) || count='?'
+            silence=$((now - last_message))
+            if [ "${1:-}" = final ] || [ "$status" != "$previous_status" ]; then
+              printf '%s · %s, %s items\n' "$stamp" "$status" "$count"
+              last_status=$now
+            elif [ "$silence" -ge "$quiet" ] && [ "$((now - last_status))" -ge "$quiet" ]; then
+              duration="$silence sec"
+              if [ "$silence" -ge 60 ]; then duration="$((silence / 60)) min"; fi
+              printf '%s · still %s, no new messages for %s (%s items)\n' "$stamp" "$status" "$duration" "$count"
+              last_status=$now
+            fi
+            previous_status=$status
           }
 
           while kill -0 "$pid" 2> /dev/null; do
@@ -186,7 +225,7 @@ jobs:
               sleep 1
             done
           done
-          report
+          report final
           exit 0
           EOF
           chmod +x "$ARTIFICER_DIR/watch-thread"

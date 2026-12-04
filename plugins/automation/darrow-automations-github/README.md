@@ -89,8 +89,11 @@ apply labels. The workflow then:
    a T3 managed policy that turns off T3 telemetry and T3 Connect (see
    [Safety boundaries](#safety-boundaries)).
 3. Runs the recipe with the issue URL through T3 Code. This is the only step
-   that knows the harness. Every 30 seconds the job log shows the agent's new
-   messages and a line with the thread's status and item count.
+   that knows the harness. Every 30 seconds it polls for new messages. The
+   progress log shows each message in full, with the time of the poll that
+   first saw it. It prints the initial prompt once and labels later user
+   messages `▶ you:`. Status lines (`·`) show the status and item count when
+   the status changes, after a quiet interval, and once at the end.
 4. If the agent ends its turn before CI finishes, waits for the pull request's
    required checks, or for all its checks when the repository requires none. It
    waits at most 60 minutes. It then tells the same session whether the checks
@@ -100,6 +103,12 @@ apply labels. The workflow then:
    When `ARTIFICER_TRANSCRIPT_DAYS` is above 0, it uploads the agent's full
    transcripts as a run artifact (see [Safety boundaries](#safety-boundaries)).
 6. Comments the pull request URL, or the failure reason with the run link.
+
+Set `ARTIFICER_QUIET_SECONDS` under `env:` in the workflow to change the quiet
+interval (default `300` seconds). New messages reset the timer. While the
+thread stays quiet, reminders print at that interval rather than every poll.
+The progress log is for scanning a live run; the transcript artifact retains
+the full record when enabled.
 
 Runs for different issues can run at the same time. A second label on the same
 issue waits for the running one; it does not cancel it.
@@ -141,9 +150,10 @@ the issue has neither Artificer label.
   in the log.
 - **The job log shows the agent's messages.** Anyone who can read the
   repository's Actions logs can read what the agent wrote, and on a public
-  repository that is anyone. GitHub masks both secrets in the log. While
-  agent text prints, the workflow turns off workflow commands, so text such as
-  `::add-mask::` in a message has no effect.
+  repository that is anyone. GitHub masks both secrets in the log. Every
+  physical line of agent text has a `│` prefix, including blank lines and
+  lines separated by carriage returns. Text such as `::add-mask::` therefore
+  has no effect as a workflow command.
 - **Transcripts are off by default.** `ARTIFICER_TRANSCRIPT_DAYS: "0"` uploads
   none. A number above 0 uploads Claude Code's full transcripts, kept for that
   many days. They include file contents, command output and the agent's
