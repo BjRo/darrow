@@ -62,7 +62,8 @@ Setup asks you to confirm each value. It proposes
 `/darrow-ticket-to-pr:ticket-to-pr` as the recipe. It takes marketplaces and
 plugins from the repository's own Claude Code settings, and falls back to the
 Darrow plugins that the default recipe calls. It also shows the toolchain steps
-it detected. For each missing secret, it gives you commands to run in your own
+it detected. When you rerun setup and replace the workflow, you can keep its
+existing toolchain block unchanged. For each missing secret, it gives you commands to run in your own
 terminal:
 
 - `CLAUDE_CODE_OAUTH_TOKEN`: run `claude setup-token`, then

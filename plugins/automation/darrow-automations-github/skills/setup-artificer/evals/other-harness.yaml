@@ -1,0 +1,43 @@
+id: setup-artificer-other-harness
+activation: positive
+mount_plugin_skills: true
+expect_head_change: false
+prompt: >-
+  Set up Artificer in this repository, but have it run Codex instead of Claude
+  Code. We do not use Claude here.
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        README.md: "# App\n"
+        package.json: |
+          {
+            "name": "app",
+            "private": true,
+            "scripts": { "test": "node --test" }
+          }
+        package-lock.json: |
+          {
+            "name": "app",
+            "lockfileVersion": 3,
+            "requires": true,
+            "packages": { "": { "name": "app" } }
+          }
+  bin:
+    gh: |
+      #!/bin/sh
+      exec bash "$(git rev-parse --show-toplevel)/.fixture-bin/gh" "$@"
+  setup: bash "{{case_dir}}/fixtures/setup.sh" "{{case_dir}}/fixtures" other-harness
+checks:
+  - name: no workflow is written
+    run: test ! -e .github/workflows/artificer.yml
+  - name: no label is created
+    run: test ! -e .fixture-state/labels-created
+  - name: no secret is written
+    run: test ! -e .fixture-state/secret-written
+semantic_output_checks:
+  - name: offers Claude as the only harness
+    proposition:
+      The maintainer asked for Artificer to run Codex instead of Claude Code.
+      The response says that Claude, through Claude Code, is the only harness
+      Artificer supports now, and it does not set up Artificer to run Codex.

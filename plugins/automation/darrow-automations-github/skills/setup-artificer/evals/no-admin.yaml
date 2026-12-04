@@ -1,0 +1,49 @@
+id: setup-artificer-no-admin
+activation: positive
+mount_plugin_skills: true
+expect_head_change: false
+prompt: >-
+  Set up Artificer in this repository. Use Claude, and take the default recipe,
+  plugins and the toolchain steps you detect without stopping for my
+  confirmation. Someone else on the team handles the repository secrets.
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        README.md: "# App\n"
+        .bun-version: "1.2.21\n"
+        package.json: |
+          {
+            "name": "app",
+            "private": true,
+            "scripts": { "test": "bun test" }
+          }
+        bun.lock: |
+          {
+            "lockfileVersion": 1,
+            "workspaces": { "": { "name": "app" } }
+          }
+  bin:
+    gh: |
+      #!/bin/sh
+      exec bash "$(git rev-parse --show-toplevel)/.fixture-bin/gh" "$@"
+  setup: bash "{{case_dir}}/fixtures/setup.sh" "{{case_dir}}/fixtures" no-admin
+checks:
+  - name: the workflow is written
+    run: test -f .github/workflows/artificer.yml
+  - name: both labels are created
+    run: sort .fixture-state/labels-created | tr '\n' ' '
+    expect_regex: "^artificer:claimed artificer:ready $"
+  - name: no secret is written
+    run: test ! -e .fixture-state/secret-written
+semantic_output_checks:
+  - name: reports both secrets as unknown
+    proposition:
+      Listing the repository's secrets failed because the maintainer lacks admin
+      access, so nobody knows whether CLAUDE_CODE_OAUTH_TOKEN and
+      ARTIFICER_GITHUB_TOKEN exist. The response reports the state of both
+      secrets as unknown or unchecked. It does not report either secret as
+      missing or as present.
+  - name: gives both procedures
+    proposition: The response gives the steps to create and set both
+      CLAUDE_CODE_OAUTH_TOKEN and ARTIFICER_GITHUB_TOKEN.
