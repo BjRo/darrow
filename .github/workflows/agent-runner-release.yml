@@ -1,0 +1,85 @@
+# Agent runner release: tag a validated commit, or roll a floating tag back.
+#
+# release: run from the default branch with a new version such as 0.1.2. The
+#   contract tests and the hosted Claude evidence run on this exact commit;
+#   only when both pass does it create runner-v0.1.2 and move runner-v0.1 to it.
+# rollback: give an existing version such as 0.1.1. Moves runner-v0.1 back to
+#   runner-v0.1.1 without rerunning the evidence, which passed at its release.
+#
+# Every repository on a floating tag picks up a move on its next run. See
+# actions/agent-runner/README.md#releases.
+name: Agent runner release
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: release tags this commit; rollback moves a floating tag back
+        type: choice
+        options: [release, rollback]
+        default: release
+      version:
+        description: Exact runner version, such as 0.1.2
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: agent-runner-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: inputs.mode == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version and commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_REF" != "$DEFAULT_REF" ]; then
+            echo "::error::Release from the default branch, not $GITHUB_REF"
+            exit 1
+          fi
+          bash actions/agent-runner/tools/release.sh check "$VERSION" "$GITHUB_SHA"
+
+  evidence:
+    needs: check
+    uses: ./.github/workflows/agent-runner.yml
+    with:
+      hosted: true
+    secrets: inherit
+    permissions:
+      contents: read
+
+  tag:
+    needs: evidence
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: bash actions/agent-runner/tools/release.sh tag "$VERSION" "$GITHUB_SHA"
+
+  rollback:
+    if: inputs.mode == 'rollback'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move the floating tag back
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: bash actions/agent-runner/tools/release.sh rollback "$VERSION"

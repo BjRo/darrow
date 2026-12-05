@@ -40,7 +40,7 @@ outcome to the same session:
     token: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
 
 - id: agent
-  uses: BjRo/darrow/actions/agent-runner@runner-v1.0
+  uses: BjRo/darrow/actions/agent-runner@runner-v0.1
   with:
     prompt: /darrow-ticket-to-pr:ticket-to-pr ${{ github.event.issue.html_url }}
     result-schema: ${{ env.RESULT_SCHEMA }}
@@ -53,7 +53,7 @@ outcome to the same session:
 # Your workflow waits for CI and builds the message.
 - id: follow-up
   if: steps.agent.outputs.state == 'no-result'
-  uses: BjRo/darrow/actions/agent-runner@runner-v1.0
+  uses: BjRo/darrow/actions/agent-runner@runner-v0.1
   with:
     session-id: ${{ steps.agent.outputs.session-id }}
     prompt: ${{ steps.ci.outputs.message }}
@@ -63,7 +63,7 @@ outcome to the same session:
   run: echo "Report the result here."
 ```
 
-`runner-v1.0` is an example reference. See [Release references](#release-references).
+`runner-v0.1` is the current feature line. See [Releases](#releases).
 
 ### Inputs
 
@@ -169,21 +169,53 @@ answer. The runner posts nothing itself.
 - The prompt reaches T3 as an argument, never through a shell. Agent text in the
   log is prefixed so it cannot start a GitHub workflow command.
 
-## Release references
+## Releases
 
 The runner has its own version, separate from Darrow plugin versions. Its tags
-start with `runner-v`.
+start with `runner-v`. Pick one of three references:
 
-- **Floating minor**, such as `@runner-v1.6`: the default to recommend. It
+- **Floating minor**, such as `@runner-v0.1`: the default to recommend. It
   moves only to validated, backward-compatible fixes on that feature line, so
   fixes reach every repository without an upgrade pull request. A new feature
   line or a breaking change needs a new reference in your workflow.
-- **Exact tag**, such as `@runner-v1.6.2`: never moves.
+- **Exact tag**, such as `@runner-v0.1.2`: never moves.
 - **Full commit SHA**: never moves.
 
-Choose an exact tag or SHA to upgrade only on purpose. The version numbers here
-are examples. Each runner release pins the T3 and provider CLI versions it
-tested.
+Choose an exact tag or SHA to upgrade only on purpose. Each runner release pins
+the T3 and provider CLI versions it tested.
+
+The runner stays on 0.x until Artificer and Merging both use it, then moves to
+`runner-v1.0.0`. Under 0.x, as under 1.x, only a new feature line may change
+the interface.
+
+### Cut a release
+
+Maintainers release with the
+[Agent runner release workflow](../../.github/workflows/agent-runner-release.yml).
+Run it from the default branch with mode `release` and a new version:
+
+```sh
+gh workflow run agent-runner-release.yml -f mode=release -f version=0.1.2
+```
+
+It runs the contract tests and the hosted Claude evidence on that exact commit.
+Only when both pass does it create `runner-v0.1.2` and move `runner-v0.1` to
+it. It refuses a version that is not newer than every existing release, and a
+commit that does not contain the commit the floating tag points to. A new minor
+or major version starts its own floating tag.
+
+### Roll back
+
+If a release breaks callers, move the floating tag back to the last good exact
+tag:
+
+```sh
+gh workflow run agent-runner-release.yml -f mode=rollback -f version=0.1.1
+```
+
+Rollback reruns no evidence: that tag passed when it was released. Callers on
+`runner-v0.1` get `runner-v0.1.1` on their next run. Exact tags never move.
+Release the fix as a new patch version.
 
 ## Troubleshooting
 
@@ -205,7 +237,11 @@ Run the contract tests, which use stubbed `t3`, `npm`, `claude`, `sudo` and
 
 ```sh
 bash actions/agent-runner/tests/agent-runner.test.sh
+bash actions/agent-runner/tests/release.test.sh
 ```
+
+The second file tests `tools/release.sh`, which the release workflow uses to
+create and move tags, against a stubbed `gh`.
 
 [`.github/workflows/agent-runner.yml`](../../.github/workflows/agent-runner.yml)
 runs them on every change. Its hosted job runs real Claude sessions through

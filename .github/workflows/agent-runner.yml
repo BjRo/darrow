@@ -1,8 +1,10 @@
 # Agent runner: contract tests on every change, hosted Claude evidence on demand.
 #
 # The hosted job runs real Claude sessions through ./actions/agent-runner. It
-# runs on manual dispatch, or on a pull request from this repository labelled
-# agent-runner:hosted-evidence. It needs the CLAUDE_CODE_OAUTH_TOKEN secret.
+# runs on manual dispatch, on a pull request from this repository labelled
+# agent-runner:hosted-evidence, or when agent-runner-release.yml calls this
+# workflow with hosted: true before it tags a release. It needs the
+# CLAUDE_CODE_OAUTH_TOKEN secret.
 name: Agent runner
 
 on:
@@ -11,12 +13,20 @@ on:
     paths:
       - actions/agent-runner/**
       - .github/workflows/agent-runner.yml
+      - .github/workflows/agent-runner-release.yml
   push:
     branches: [main]
     paths:
       - actions/agent-runner/**
       - .github/workflows/agent-runner.yml
+      - .github/workflows/agent-runner-release.yml
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      hosted:
+        description: Run the hosted Claude evidence as well as the contract tests.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,9 +37,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash actions/agent-runner/tests/agent-runner.test.sh
+      - run: bash actions/agent-runner/tests/release.test.sh
 
   hosted:
     if: >-
+      inputs.hosted ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
