@@ -172,7 +172,16 @@ contains "claim uses the workflow token" 'GH_TOKEN: ${{ github.token }}' "$(step
 contains "report uses the workflow token" 'GH_TOKEN: ${{ github.token }}' "$(step_block "Report the result")"
 contains "checkout uses the Artificer PAT" 'token: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}' \
   "$(step_block "Check out with the Artificer token")"
-check "the OAuth token secret appears once" 1 "$(grep -c 'secrets.CLAUDE_CODE_OAUTH_TOKEN' "$workflow")"
+toolchain=$(sed -n '/^      # >>> artificer toolchain >>>$/,/^      # <<< artificer toolchain <<<$/p' "$workflow")
+check "outside the toolchain, only the runner gets the OAuth token" 1 \
+  "$(sed '/^      # >>> artificer toolchain >>>$/,/^      # <<< artificer toolchain <<<$/d' "$workflow" |
+    grep -c 'secrets.CLAUDE_CODE_OAUTH_TOKEN')"
+# Darrow's own toolchain saves the token for live evals, and only there.
+check "the toolchain uses the OAuth token once" 1 "$(grep -c 'secrets.CLAUDE_CODE_OAUTH_TOKEN' <<< "$toolchain")"
+contains "the token goes to the eval login step" 'CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}' \
+  "$(step_block "Save the Claude login for live evals")"
+contains "the saved login is private" "umask 077" "$(step_block "Save the Claude login for live evals")"
+contains "Sevro's isolation is prepared" "bash scripts/setup-sevro-linux" "$toolchain"
 contains "toolchain block start marker" "# >>> artificer toolchain >>>" "$text"
 contains "toolchain block end marker" "# <<< artificer toolchain <<<" "$text"
 lacks "no copied T3 machinery" "nohup t3 serve" "$text"

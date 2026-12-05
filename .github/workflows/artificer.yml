@@ -173,6 +173,20 @@ jobs:
       # namespaces on Ubuntu 24.04 and probes the result, as CI does.
       - name: Prepare Sevro's native isolation
         run: bash scripts/setup-sevro-linux
+
+      # Claude Code removes CLAUDE_CODE_OAUTH_TOKEN from the commands the agent
+      # runs, so Sevro reads the token from a saved login instead. Sevro uses a
+      # login without an expiry as is and never refreshes it; the agent session
+      # keeps authenticating through t3 serve's environment. The agent can read
+      # this file.
+      - name: Save the Claude login for live evals
+        env:
+          CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          umask 077
+          mkdir -p ~/.claude
+          jq -n --arg token "$CLAUDE_TOKEN" '{claudeAiOauth: {accessToken: $token}}' \
+            > ~/.claude/.credentials.json
       # <<< artificer toolchain <<<
 
       - name: Write the CI wait script
