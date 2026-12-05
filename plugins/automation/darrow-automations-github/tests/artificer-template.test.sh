@@ -479,13 +479,9 @@ if awk '/::/ && $0 !~ /│/ { bad=1 } END { exit bad }' "$work/stdout"; then
   pass "every command-like physical line has a safety prefix"
 else fail "a command-like physical line lacks its safety prefix"; fi
 
-for workflow in "$template" "$plugin/../../../.github/workflows/artificer.yml"; do
-  contains "quiet setting follows transcript days in $workflow" \
-    'ARTIFICER_QUIET_SECONDS: "300"' "$(sed -n '/ARTIFICER_TRANSCRIPT_DAYS:/{n;p;}' "$workflow")"
-done
+contains "quiet setting follows transcript days" \
+  'ARTIFICER_QUIET_SECONDS: "300"' "$(sed -n '/ARTIFICER_TRANSCRIPT_DAYS:/{n;p;}' "$template")"
 contains "README documents the quiet setting" 'ARTIFICER_QUIET_SECONDS' "$(cat "$plugin/README.md")"
-check "template and installed watcher match" "$(step_script "Write the thread watcher")" \
-  "$(template="$plugin/../../../.github/workflows/artificer.yml"; step_script "Write the thread watcher")"
 
 echo "evidence"
 order=$(step_names | grep -nxF -e "Wait for CI" -e "Collect the evidence" -e "Upload the transcripts" -e "Report the result" | cut -d: -f2 | paste -sd '|' -)

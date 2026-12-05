@@ -4,13 +4,27 @@
 # toolchain block before you commit it. To retry a failed run, apply
 # artificer:ready again. Triage access to the repository controls who can.
 #
+# The agent session runs through the Darrow Agent runner, which installs T3 and
+# the harness, streams the session to the job log and collects the evidence.
+# See https://github.com/BjRo/darrow/tree/main/actions/agent-runner.
+#
 # Repository secrets:
 #   ARTIFICER_GITHUB_TOKEN   fine-grained PAT for this repository with contents,
 #                            pull requests and issues write access
-#   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token`; only the agent step's
+#   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token`; only the runner's
 #                            `t3 serve` receives it
 #
-# Only the agent step knows the harness. Every other step stays harness-neutral.
+# Optional repository variables (Settings > Secrets and variables > Actions >
+# Variables) set the limits. Defaults in brackets:
+#   ARTIFICER_TIMEOUT_MINUTES   job timeout [240]
+#   ARTIFICER_DEADLINE_MINUTES  agent session deadline across all turns [220];
+#                               at least 10 minutes under the timeout, so the
+#                               result is still reported
+#   ARTIFICER_MAX_FOLLOW_UPS    CI rounds after the first turn, 0 to 5 [3]
+#   ARTIFICER_CI_WAIT_MINUTES   longest wait for CI in one round [60]
+# A value the "Check the limits" step refuses stops the run before it claims
+# the issue. A non-numeric ARTIFICER_TIMEOUT_MINUTES stops the job before any
+# step runs.
 name: Artificer
 
 on:
@@ -25,7 +39,7 @@ jobs:
   deliver:
     if: github.event.label.name == 'artificer:ready'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: ${{ fromJSON(vars.ARTIFICER_TIMEOUT_MINUTES || '240') }}
     concurrency:
       group: artificer-issue-${{ github.event.issue.number }}
       cancel-in-progress: false
@@ -46,20 +60,58 @@ jobs:
         darrow-git@darrow
         darrow-pstack@darrow
         darrow-matt-pocock@darrow
-      # Exact versions of T3 and the harness CLI.
-      ARTIFICER_CLI_PACKAGES: t3@0.1.13 @anthropic-ai/claude-code@2.1.335
       # Days to keep the agent's full transcripts as a run artifact; 0 uploads
       # none. Anyone who can read the repository can download them: on a public
       # repository, any signed-in GitHub user. A transcript that contains a
       # secret value is never uploaded. setup-artificer keeps this value when it
       # replaces the workflow.
       ARTIFICER_TRANSCRIPT_DAYS: "7"
-      ARTIFICER_QUIET_SECONDS: "300"
+      # The result the session submits. The report step interprets it.
+      ARTIFICER_RESULT_SCHEMA: >-
+        {"type": "object",
+        "properties": {
+        "status": {"type": "string", "enum": ["delivered", "blocked", "failed"]},
+        "prUrl": {"type": ["string", "null"]},
+        "blocker": {"type": ["string", "null"]}},
+        "required": ["status", "prUrl", "blocker"],
+        "additionalProperties": false}
+      # Limits from repository variables; see the header.
+      ARTIFICER_TIMEOUT_MINUTES: ${{ vars.ARTIFICER_TIMEOUT_MINUTES || '240' }}
+      ARTIFICER_DEADLINE_MINUTES: ${{ vars.ARTIFICER_DEADLINE_MINUTES || '220' }}
+      ARTIFICER_MAX_FOLLOW_UPS: ${{ vars.ARTIFICER_MAX_FOLLOW_UPS || '3' }}
+      ARTIFICER_CI_WAIT_MINUTES: ${{ vars.ARTIFICER_CI_WAIT_MINUTES || '60' }}
       ISSUE_URL: ${{ github.event.issue.html_url }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       DO_NOT_TRACK: "1"
     steps:
+      - name: Check the limits
+        id: limits
+        run: |
+          problem=
+          for name in ARTIFICER_TIMEOUT_MINUTES ARTIFICER_DEADLINE_MINUTES ARTIFICER_MAX_FOLLOW_UPS ARTIFICER_CI_WAIT_MINUTES; do
+            if ! [[ ${!name} =~ ^(0|[1-9][0-9]{0,5})$ ]]; then
+              problem="$name must be a whole number"
+              break
+            fi
+          done
+          if [ -n "$problem" ]; then
+            :
+          elif [ "$ARTIFICER_MAX_FOLLOW_UPS" -gt 5 ]; then
+            problem="ARTIFICER_MAX_FOLLOW_UPS is $ARTIFICER_MAX_FOLLOW_UPS, but this workflow has 5 CI rounds"
+          elif [ "$ARTIFICER_DEADLINE_MINUTES" -lt 1 ] || [ "$ARTIFICER_CI_WAIT_MINUTES" -lt 1 ]; then
+            problem="ARTIFICER_DEADLINE_MINUTES and ARTIFICER_CI_WAIT_MINUTES must be at least 1"
+          elif [ $((ARTIFICER_DEADLINE_MINUTES + 10)) -gt "$ARTIFICER_TIMEOUT_MINUTES" ]; then
+            problem="ARTIFICER_DEADLINE_MINUTES ($ARTIFICER_DEADLINE_MINUTES) must be at least 10 minutes under ARTIFICER_TIMEOUT_MINUTES ($ARTIFICER_TIMEOUT_MINUTES)"
+          fi
+          if [ -n "$problem" ]; then
+            echo "problem=$problem" >> "$GITHUB_OUTPUT"
+            echo "::error::$problem"
+            exit 1
+          fi
+          echo "Limits: timeout $ARTIFICER_TIMEOUT_MINUTES min, deadline $ARTIFICER_DEADLINE_MINUTES min, up to $ARTIFICER_MAX_FOLLOW_UPS CI rounds of at most $ARTIFICER_CI_WAIT_MINUTES min."
+
       - name: Claim the issue
+        id: claim
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -117,388 +169,265 @@ jobs:
           bun run hooks:install
       # <<< artificer toolchain <<<
 
-      - name: Cache npm downloads
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: artificer-npm-${{ runner.os }}-${{ env.ARTIFICER_CLI_PACKAGES }}
-
-      - name: Install the CLIs
+      - name: Write the CI wait script
         run: |
-          # shellcheck disable=SC2086 # the package list splits on spaces
-          npm install --global --no-audit --no-fund $ARTIFICER_CLI_PACKAGES
-          t3 --version
-          echo "T3_BASE=$RUNNER_TEMP/t3" >> "$GITHUB_ENV"
           echo "ARTIFICER_DIR=$RUNNER_TEMP/artificer" >> "$GITHUB_ENV"
-
-      - name: Apply the T3 managed policy
-        run: |
-          # Turns off T3 product telemetry and T3 Connect. T3 reads the policy at
-          # startup and refuses to start (exit 77) if the pinned version rejects it.
-          mkdir -p "$ARTIFICER_DIR"
-          cat > "$ARTIFICER_DIR/t3-policy.json" <<'EOF'
-          {
-            "schemaVersion": 1,
-            "organization": "Darrow artificer runner",
-            "limits": { "telemetry": false, "connect": false }
-          }
-          EOF
-          sudo install -D -m 0644 "$ARTIFICER_DIR/t3-policy.json" /etc/t3code/policy.json
-
-      - name: Write the result schema
-        run: |
-          mkdir -p "$ARTIFICER_DIR"
-          cat > "$ARTIFICER_DIR/schema.json" <<'EOF'
-          {
-            "type": "object",
-            "properties": {
-              "status": { "type": "string", "enum": ["delivered", "blocked", "failed"] },
-              "prUrl": { "type": ["string", "null"] },
-              "blocker": { "type": ["string", "null"] }
-            },
-            "required": ["status", "prUrl", "blocker"],
-            "additionalProperties": false
-          }
-          EOF
-
-      - name: Write the thread watcher
-        run: |
-          mkdir -p "$ARTIFICER_DIR"
-          cat > "$ARTIFICER_DIR/watch-thread" <<'EOF'
+          mkdir -p "$RUNNER_TEMP/artificer"
+          cat > "$RUNNER_TEMP/artificer/wait-for-ci" <<'EOF'
           #!/usr/bin/env bash
-          # watch-thread <pid> [thread-id]
-          # Polls every ARTIFICER_POLL_SECONDS (default 30). Prints new messages,
-          # status changes, quiet reminders and a final status after <pid> ends.
-          # Without a thread id, it watches the project's newest thread.
-          # Always exits 0, so watching never fails the run.
+          # wait-for-ci <round>
+          # Waits for CI on the pull request of the checked-out branch and writes
+          # the follow-up for the agent session as the step output `message`.
+          # Waits for the required checks, or for all checks when none are
+          # required, at most ARTIFICER_CI_WAIT_MINUTES. Needs gh with GH_TOKEN.
           set -uo pipefail
-          pid=$1
-          thread=${2:-}
-          interval=${ARTIFICER_POLL_SECONDS:-30}
-          quiet=${ARTIFICER_QUIET_SECONDS:-300}
-          case $quiet in '' | *[!0-9]*) quiet=300 ;; esac
-          waiting=0
-          previous_status=
-          last_message=
-          last_status=
-          seen="$ARTIFICER_DIR/seen-messages"
-          touch "$seen"
+          round=$1
+          minutes=$ARTIFICER_CI_WAIT_MINUTES
+          submit="Submit the final result."
+          if [ "$round" -ge "$ARTIFICER_MAX_FOLLOW_UPS" ]; then
+            repair="This is the last CI round, so submit the final result now."
+          else
+            repair="Repair the failure within your recipe's authority, push, and end your turn without a result so Artificer waits for CI again. Or submit the final result."
+          fi
 
-          report() {
-            local show msg key stamp prefix now status count silence duration
-            now=$(date +%s)
-            last_message=${last_message:-$now}
-            last_status=${last_status:-$now}
-            stamp=$(date -u +%H:%M:%S)
-            if [ -z "$thread" ]; then
-              thread=$(t3 thread list --project . --base-dir "$T3_BASE" --json 2> /dev/null |
-                jq -r '.[0].threadId // empty' 2> /dev/null) || thread=
-              if [ -z "$thread" ]; then
-                if [ "$waiting" -eq 0 ]; then
-                  echo "[artificer] waiting for the thread"
-                  waiting=1
-                fi
-                if [ "${1:-}" = final ]; then
-                  printf '%s · thread unavailable\n' "$stamp"
-                fi
-                return
-              fi
-              echo "[artificer] watching thread $thread"
-            fi
-            show=$(t3 thread show "$thread" --messages 50 --base-dir "$T3_BASE" --json 2> /dev/null) || show='{}'
-            while IFS= read -r msg; do
-              key=$(printf '%s' "$msg" | cksum)
-              grep -qxF "$key" "$seen" && continue
-              printf '%s\n' "$key" >> "$seen"
-              last_message=$now
-              prefix="$stamp │ "
-              if [ "$(jq -r '.role' <<< "$msg")" = user ]; then
-                if [ ! -f "$ARTIFICER_DIR/prompt-shown" ]; then
-                  prefix='[artificer] prompt: '
-                  touch "$ARTIFICER_DIR/prompt-shown"
-                else
-                  prefix="$stamp ▶ you: "
-                fi
-              fi
-              # Prefix every physical line, including CR-separated lines, so
-              # agent text cannot start a GitHub workflow command.
-              jq -r --arg prefix "$prefix" '
-                .text | gsub("\r\n?"; "\n") | split("\n") | to_entries[] |
-                (if .key == 0 then $prefix else "         │ " end) + .value
-              ' <<< "$msg"
-            done < <(jq -c '.messages[]?' <<< "$show" 2> /dev/null)
-            status=$(jq -r '.thread.status // "unknown" | gsub("[\r\n]"; " ")' <<< "$show" 2> /dev/null) || status=unknown
-            count=$(jq -r '.thread.itemCount // "?" | tostring | gsub("[\r\n]"; " ")' <<< "$show" 2> /dev/null) || count='?'
-            silence=$((now - last_message))
-            if [ "${1:-}" = final ] || [ "$status" != "$previous_status" ]; then
-              printf '%s · %s, %s items\n' "$stamp" "$status" "$count"
-              last_status=$now
-            elif [ "$silence" -ge "$quiet" ] && [ "$((now - last_status))" -ge "$quiet" ]; then
-              duration="$silence sec"
-              if [ "$silence" -ge 60 ]; then duration="$((silence / 60)) min"; fi
-              printf '%s · still %s, no new messages for %s (%s items)\n' "$stamp" "$status" "$duration" "$count"
-              last_status=$now
-            fi
-            previous_status=$status
+          message() {
+            local delimiter
+            delimiter=ARTIFICER_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+            printf '%s\n' "$1"
+            printf 'message<<%s\n%s\n%s\n' "$delimiter" "$1" "$delimiter" >> "$GITHUB_OUTPUT"
+            exit 0
           }
 
-          while kill -0 "$pid" 2> /dev/null; do
-            report
-            for _ in $(seq "$interval"); do
-              kill -0 "$pid" 2> /dev/null || break
-              sleep 1
-            done
-          done
-          report final
-          exit 0
-          EOF
-          chmod +x "$ARTIFICER_DIR/watch-thread"
-
-      - name: Run the recipe (agent step)
-        id: agent
-        env:
-          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: |
-          # The only harness-specific step. Keep the login token for t3 serve.
-          oauth_token=$CLAUDE_CODE_OAUTH_TOKEN
-          unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
-
-          for source in $ARTIFICER_MARKETPLACES; do
-            case $source in
-              . | ./*) source="$GITHUB_WORKSPACE${source#.}" ;;
-            esac
-            claude plugin marketplace add "$source"
-          done
-          for plugin in $ARTIFICER_PLUGINS; do
-            claude plugin install "$plugin"
-          done
-          claude plugin list
-
-          # stdout carries a one-time pairing token: keep it out of the job log.
-          CLAUDE_CODE_OAUTH_TOKEN="$oauth_token" nohup t3 serve --base-dir "$T3_BASE" --port 3773 --no-browser "$GITHUB_WORKSPACE" \
-            > "$ARTIFICER_DIR/t3-serve.log" 2>&1 &
-          for _ in $(seq 1 60); do
-            [ -f "$T3_BASE/userdata/server-runtime.json" ] && break
-            sleep 1
-          done
-          test -f "$T3_BASE/userdata/server-runtime.json"
-          if ! jq -e '.managedPolicy.source == "/etc/t3code/policy.json"' "$T3_BASE/userdata/server-runtime.json" > /dev/null; then
-            echo "T3 started without the managed policy" >&2
-            exit 1
-          fi
-
-          # Mask the pairing token in case it reaches the log. The transcript scan
-          # in "Collect the evidence" looks for it and both secrets, including the
-          # Base64 form that actions/checkout stores in the Git config.
-          pairing=
-          for _ in $(seq 1 10); do
-            pairing=$(sed -n 's/^Token: //p' "$ARTIFICER_DIR/t3-serve.log" | head -n 1)
-            [ -n "$pairing" ] && break
-            sleep 1
-          done
-          if [ -n "$pairing" ]; then
-            echo "::add-mask::$pairing"
-          else
-            echo "::warning::Could not find the T3 pairing token to mask and scan for"
-          fi
-          (
-            umask 077
-            printf '%s\n' "$oauth_token" "$GH_TOKEN" "$pairing" \
-              "$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')" |
-              grep -v '^$' > "$ARTIFICER_DIR/secret-values"
-          )
-          unset oauth_token pairing
-
-          # Lists the subagents the run started and copies Claude Code's
-          # transcripts, for the harness-neutral "Collect the evidence" step.
-          cat > "$ARTIFICER_DIR/harness-evidence" <<'EOF'
-          #!/usr/bin/env bash
-          # harness-evidence [copy-dir]
-          set -uo pipefail
-          projects="$HOME/.claude/projects"
-          if [ ! -d "$projects" ]; then
-            echo "No Claude Code transcripts found in $projects."
-            exit 0
-          fi
-          metas=$(find "$projects" -path '*/subagents/*.meta.json' | sort)
-          if [ -z "$metas" ]; then
-            echo "No subagents ran."
-          else
-            echo "Subagents the run started:"
-            while IFS= read -r meta; do
-              jq -r '"- \(.agentType // "unknown"): \(.description // "no description") (depth \(.spawnDepth // "?"), \(if .finished then "finished" else "not finished" end))"' "$meta" 2> /dev/null
-            done <<< "$metas"
-          fi
-          if [ -n "${1:-}" ]; then
-            mkdir -p "$1"
-            cp -R "$projects/." "$1/"
-          fi
-          EOF
-          chmod +x "$ARTIFICER_DIR/harness-evidence"
-
-          t3 project add "$GITHUB_WORKSPACE" --base-dir "$T3_BASE" --title Artificer
-
-          # The watcher prints the thread's progress while the recipe runs.
-          set +e
-          t3 thread start . "$ARTIFICER_RECIPE $ISSUE_URL" --base-dir "$T3_BASE" \
-            --provider "$ARTIFICER_PROVIDER" --model "$ARTIFICER_MODEL" \
-            --wait --json --output-schema "$ARTIFICER_DIR/schema.json" > "$ARTIFICER_DIR/start.json" &
-          start_pid=$!
-          "$ARTIFICER_DIR/watch-thread" "$start_pid"
-          wait "$start_pid"
-          code=$?
-          set -e
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          echo "t3 thread start exited $code"
-
-      - name: Wait for CI
-        id: ci
-        if: steps.agent.outputs.exit_code == '0'
-        env:
-          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
-        run: |
-          if jq -e '.output != null' "$ARTIFICER_DIR/start.json" > /dev/null; then
-            echo "The agent returned its result."
-            exit 0
-          fi
-
-          thread=$(jq -r '.threadId // empty' "$ARTIFICER_DIR/start.json")
-          if [ -z "$thread" ]; then
-            echo "the agent returned no result and no thread ID" > "$ARTIFICER_DIR/reason"
-            cat "$ARTIFICER_DIR/reason" >&2
-            exit 1
-          fi
           branch=$(git branch --show-current)
           pr=$(gh pr view "$branch" --json url --jq .url) || pr=
-          if [ -z "$pr" ]; then
-            result="No pull request was found for branch ${branch:-unknown}"
-          else
-            sha=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
+          [ -n "$pr" ] || message "No pull request was found for branch ${branch:-unknown}. $submit"
+          sha=$(gh pr view "$pr" --json headRefOid --jq .headRefOid) || {
+            echo "Could not read the head commit of $pr" >&2
+            exit 1
+          }
 
-            # Checks can take a moment to appear after the push. Wait for the
-            # required ones; when the repository requires none, wait for all.
-            scope=
-            for _ in $(seq 1 30); do
-              if gh pr checks "$pr" --required --json name > /dev/null 2>&1; then scope=--required; break; fi
-              if gh pr checks "$pr" --json name > /dev/null 2>&1; then scope=all; break; fi
-              sleep 10
-            done
+          # Checks can take a moment to appear after the push. Wait for the
+          # required ones; when the repository requires none, wait for all.
+          scope=
+          for _ in $(seq 1 30); do
+            if gh pr checks "$pr" --required --json name > /dev/null 2>&1; then scope=--required; break; fi
+            if gh pr checks "$pr" --json name > /dev/null 2>&1; then scope=all; break; fi
+            sleep 10
+          done
+          case $scope in
+            --required) subject="Required CI on $sha" ;;
+            all) subject="CI on $sha (no check is required, so Artificer waited for all checks)"; scope= ;;
+            *) message "CI on $sha: no checks were reported within 5 minutes. $submit" ;;
+          esac
 
-            minutes=60
-            subject=
-            case $scope in
-              --required) subject="Required CI on $sha" ;;
-              all) subject="CI on $sha (no check is required, so Artificer waited for all checks)"; scope= ;;
-            esac
-            if [ -z "$subject" ]; then
-              result="CI on $sha: no checks were reported within 5 minutes"
-            else
-              echo "Waiting up to $minutes minutes: $subject"
-              set +e
-              timeout "${minutes}m" gh pr checks "$pr" --watch --fail-fast $scope > /dev/null 2>&1
-              watch_exit=$?
-              set -e
-              gh pr checks "$pr" $scope || true
-              buckets=$(gh pr checks "$pr" $scope --json bucket --jq '[.[].bucket] | unique | join(" ")') || buckets=
-              case " $buckets " in
-                *" fail "* | *" cancel "*) outcome=failed ;;
-                *" pending "*)
-                  if [ "$watch_exit" -eq 124 ]; then outcome="still running after $minutes minutes"
-                  else outcome="still running, but gh pr checks stopped watching (exit $watch_exit)"; fi ;;
-                "  ") outcome="unknown, gh pr checks reported no outcome" ;;
-                *) outcome=passed ;;
-              esac
-              result="$subject: $outcome"
-            fi
-            echo "$result"
+          echo "Waiting up to $minutes minutes: $subject"
+          # shellcheck disable=SC2086 # scope is empty or one flag
+          timeout "${minutes}m" gh pr checks "$pr" --watch --fail-fast $scope > /dev/null 2>&1
+          watch_exit=$?
+          # shellcheck disable=SC2086
+          gh pr checks "$pr" $scope || true
+          # shellcheck disable=SC2086
+          buckets=$(gh pr checks "$pr" $scope --json bucket --jq '[.[].bucket] | unique | join(" ")') || buckets=
+          case " $buckets " in
+            *" fail "* | *" cancel "*)
+              # shellcheck disable=SC2086
+              failing=$(gh pr checks "$pr" $scope --json name,bucket,link \
+                --jq '.[] | select(.bucket == "fail" or .bucket == "cancel") | "- \(.name): \(.link)"') || failing=
+              message "$subject: failed.${failing:+
+          Failing checks:
+          $failing}
+          $repair" ;;
+            *" pending "*)
+              if [ "$watch_exit" -eq 124 ]; then
+                message "$subject: still running after $minutes minutes. $submit"
+              fi
+              message "$subject: still running, but gh pr checks stopped watching (exit $watch_exit). $submit" ;;
+            "  ") message "$subject: unknown, gh pr checks reported no outcome. $submit" ;;
+            *) message "$subject: passed. $submit" ;;
+          esac
+          EOF
+          chmod +x "$RUNNER_TEMP/artificer/wait-for-ci"
 
-          fi
-          set +e
-          t3 thread send "$thread" "$result. Submit the final result." --base-dir "$T3_BASE" \
-            --wait --json --output-schema "$ARTIFICER_DIR/schema.json" > "$ARTIFICER_DIR/follow-up.json" &
-          send_pid=$!
-          "$ARTIFICER_DIR/watch-thread" "$send_pid" "$thread"
-          wait "$send_pid"
-          code=$?
-          set -e
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          echo "t3 thread send exited $code"
-
-      - name: Collect the evidence
-        id: evidence
-        if: always()
-        run: |
-          dir=${ARTIFICER_DIR:-/nonexistent}
-          if [ ! -x "$dir/harness-evidence" ]; then
-            echo "The recipe did not start, so there is no evidence to collect."
-            exit 0
-          fi
-          copy=
-          [ "${ARTIFICER_TRANSCRIPT_DAYS:-0}" = 0 ] || copy=$dir/transcripts
-
-          # Subagent descriptions come from the agent: no workflow commands.
-          stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-          echo "::stop-commands::$stop"
-          "$dir/harness-evidence" ${copy:+"$copy"} | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-          echo "::$stop::"
-
-          [ -n "$copy" ] || exit 0
-          if [ ! -d "$copy" ]; then
-            echo "No transcripts to upload."
-          elif [ ! -s "$dir/secret-values" ]; then
-            echo "::warning::No secret values to scan the transcripts for; skipping the upload."
-          elif grep -rqFf "$dir/secret-values" "$copy"; then
-            echo "::warning::A transcript contains a secret value; skipping the upload."
-          else
-            echo "upload=true" >> "$GITHUB_OUTPUT"
-            echo "No secret values found; uploading the transcripts for $ARTIFICER_TRANSCRIPT_DAYS days."
-            exit 0
-          fi
-          rm -rf "$copy"
-
-      - name: Upload the transcripts
-        if: always() && steps.evidence.outputs.upload == 'true'
-        uses: actions/upload-artifact@v4
+      - name: Start the recipe session
+        id: turn0
+        uses: BjRo/darrow/actions/agent-runner@runner-v0.1
         with:
-          name: artificer-transcripts-issue-${{ github.event.issue.number }}-attempt-${{ github.run_attempt }}
-          path: ${{ env.ARTIFICER_DIR }}/transcripts
-          retention-days: ${{ env.ARTIFICER_TRANSCRIPT_DAYS }}
+          prompt: ${{ env.ARTIFICER_RECIPE }} ${{ env.ISSUE_URL }}
+          result-schema: ${{ env.ARTIFICER_RESULT_SCHEMA }}
+          provider: ${{ env.ARTIFICER_PROVIDER }}
+          model: ${{ env.ARTIFICER_MODEL }}
+          marketplaces: ${{ env.ARTIFICER_MARKETPLACES }}
+          plugins: ${{ env.ARTIFICER_PLUGINS }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github-token: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+          deadline-minutes: ${{ env.ARTIFICER_DEADLINE_MINUTES }}
+          max-follow-ups: ${{ env.ARTIFICER_MAX_FOLLOW_UPS }}
+          transcript-retention-days: ${{ env.ARTIFICER_TRANSCRIPT_DAYS }}
+          transcript-artifact-name: artificer-transcripts-issue-${{ github.event.issue.number }}-attempt-${{ github.run_attempt }}
+
+      # CI rounds. A round runs while the last turn ended without a result and
+      # ARTIFICER_MAX_FOLLOW_UPS allows it: wait for CI, then send the outcome
+      # to the same session. GitHub Actions steps cannot loop, so the five
+      # rounds are written out; they differ only in their numbers.
+      - name: Wait for CI (round 1)
+        id: ci1
+        if: steps.turn0.outputs.state == 'no-result' && fromJSON(env.ARTIFICER_MAX_FOLLOW_UPS) >= 1
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+        run: '"$ARTIFICER_DIR/wait-for-ci" 1'
+
+      - name: Send the CI outcome (round 1)
+        id: turn1
+        if: steps.ci1.outcome == 'success'
+        uses: BjRo/darrow/actions/agent-runner@runner-v0.1
+        with:
+          session-id: ${{ steps.turn0.outputs.session-id }}
+          prompt: ${{ steps.ci1.outputs.message }}
+          result-schema: ${{ env.ARTIFICER_RESULT_SCHEMA }}
+          transcript-retention-days: ${{ env.ARTIFICER_TRANSCRIPT_DAYS }}
+          transcript-artifact-name: artificer-transcripts-issue-${{ github.event.issue.number }}-attempt-${{ github.run_attempt }}
+
+      - name: Wait for CI (round 2)
+        id: ci2
+        if: steps.turn1.outputs.state == 'no-result' && fromJSON(env.ARTIFICER_MAX_FOLLOW_UPS) >= 2
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+        run: '"$ARTIFICER_DIR/wait-for-ci" 2'
+
+      - name: Send the CI outcome (round 2)
+        id: turn2
+        if: steps.ci2.outcome == 'success'
+        uses: BjRo/darrow/actions/agent-runner@runner-v0.1
+        with:
+          session-id: ${{ steps.turn0.outputs.session-id }}
+          prompt: ${{ steps.ci2.outputs.message }}
+          result-schema: ${{ env.ARTIFICER_RESULT_SCHEMA }}
+          transcript-retention-days: ${{ env.ARTIFICER_TRANSCRIPT_DAYS }}
+          transcript-artifact-name: artificer-transcripts-issue-${{ github.event.issue.number }}-attempt-${{ github.run_attempt }}
+
+      - name: Wait for CI (round 3)
+        id: ci3
+        if: steps.turn2.outputs.state == 'no-result' && fromJSON(env.ARTIFICER_MAX_FOLLOW_UPS) >= 3
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+        run: '"$ARTIFICER_DIR/wait-for-ci" 3'
+
+      - name: Send the CI outcome (round 3)
+        id: turn3
+        if: steps.ci3.outcome == 'success'
+        uses: BjRo/darrow/actions/agent-runner@runner-v0.1
+        with:
+          session-id: ${{ steps.turn0.outputs.session-id }}
+          prompt: ${{ steps.ci3.outputs.message }}
+          result-schema: ${{ env.ARTIFICER_RESULT_SCHEMA }}
+          transcript-retention-days: ${{ env.ARTIFICER_TRANSCRIPT_DAYS }}
+          transcript-artifact-name: artificer-transcripts-issue-${{ github.event.issue.number }}-attempt-${{ github.run_attempt }}
+
+      - name: Wait for CI (round 4)
+        id: ci4
+        if: steps.turn3.outputs.state == 'no-result' && fromJSON(env.ARTIFICER_MAX_FOLLOW_UPS) >= 4
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+        run: '"$ARTIFICER_DIR/wait-for-ci" 4'
+
+      - name: Send the CI outcome (round 4)
+        id: turn4
+        if: steps.ci4.outcome == 'success'
+        uses: BjRo/darrow/actions/agent-runner@runner-v0.1
+        with:
+          session-id: ${{ steps.turn0.outputs.session-id }}
+          prompt: ${{ steps.ci4.outputs.message }}
+          result-schema: ${{ env.ARTIFICER_RESULT_SCHEMA }}
+          transcript-retention-days: ${{ env.ARTIFICER_TRANSCRIPT_DAYS }}
+          transcript-artifact-name: artificer-transcripts-issue-${{ github.event.issue.number }}-attempt-${{ github.run_attempt }}
+
+      - name: Wait for CI (round 5)
+        id: ci5
+        if: steps.turn4.outputs.state == 'no-result' && fromJSON(env.ARTIFICER_MAX_FOLLOW_UPS) >= 5
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+        run: '"$ARTIFICER_DIR/wait-for-ci" 5'
+
+      - name: Send the CI outcome (round 5)
+        id: turn5
+        if: steps.ci5.outcome == 'success'
+        uses: BjRo/darrow/actions/agent-runner@runner-v0.1
+        with:
+          session-id: ${{ steps.turn0.outputs.session-id }}
+          prompt: ${{ steps.ci5.outputs.message }}
+          result-schema: ${{ env.ARTIFICER_RESULT_SCHEMA }}
+          transcript-retention-days: ${{ env.ARTIFICER_TRANSCRIPT_DAYS }}
+          transcript-artifact-name: artificer-transcripts-issue-${{ github.event.issue.number }}-attempt-${{ github.run_attempt }}
+
+      - name: Find the last turn
+        id: last
+        if: always()
+        env:
+          OUTCOMES: ${{ format('{0} {1} {2} {3} {4} {5}', steps.turn0.outcome || 'none', steps.turn1.outcome || 'none', steps.turn2.outcome || 'none', steps.turn3.outcome || 'none', steps.turn4.outcome || 'none', steps.turn5.outcome || 'none') }}
+        run: |
+          # The last turn that ran, so the report reads its outputs. Empty when
+          # no turn ran.
+          turn=
+          index=0
+          for outcome in $OUTCOMES; do
+            case $outcome in success | failure | cancelled) turn=$index ;; esac
+            index=$((index + 1))
+          done
+          echo "turn=$turn" >> "$GITHUB_OUTPUT"
+          echo "Last turn: ${turn:-none} (outcomes: $OUTCOMES)"
 
       - name: Report the result
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_STATUS: ${{ job.status }}
-          AGENT_EXIT: ${{ steps.agent.outputs.exit_code }}
-          FOLLOW_UP_EXIT: ${{ steps.ci.outputs.exit_code }}
+          CLAIM: ${{ steps.claim.outcome }}
+          LIMITS_PROBLEM: ${{ steps.limits.outputs.problem }}
+          TURN: ${{ steps.last.outputs.turn }}
+          STATE: ${{ steps[format('turn{0}', steps.last.outputs.turn)].outputs.state }}
+          RESULT: ${{ steps[format('turn{0}', steps.last.outputs.turn)].outputs.result }}
+          FAILURE: ${{ steps[format('turn{0}', steps.last.outputs.turn)].outputs.failure }}
+          QUESTION: ${{ steps[format('turn{0}', steps.last.outputs.turn)].outputs.pending-question }}
+          # Each upload replaces the artifact, so the newest link is the live one.
+          TRANSCRIPT_URL: ${{ steps.turn5.outputs.transcript-url || steps.turn4.outputs.transcript-url || steps.turn3.outputs.transcript-url || steps.turn2.outputs.transcript-url || steps.turn1.outputs.transcript-url || steps.turn0.outputs.transcript-url }}
         run: |
-          dir=${ARTIFICER_DIR:-/nonexistent}
-          result=$dir/start.json
-          exit_code=$AGENT_EXIT
-          if [ -n "$FOLLOW_UP_EXIT" ]; then
-            result=$dir/follow-up.json
-            exit_code=$FOLLOW_UP_EXIT
+          links="Run: $RUN_URL"
+          [ -n "$TRANSCRIPT_URL" ] && links="$links Transcripts: $TRANSCRIPT_URL"
+
+          # A run that never claimed the issue hands it back for a retry.
+          if [ "$CLAIM" != success ]; then
+            reason=${LIMITS_PROBLEM:-the job ended with status $JOB_STATUS before it claimed the issue}
+            gh issue comment "$ISSUE_URL" --body "Artificer did not start: ${reason%.}. $links"
+            gh issue edit "$ISSUE_URL" --remove-label artificer:ready --remove-label artificer:claimed ||
+              echo "::warning::Could not remove the Artificer labels"
+            exit 1
           fi
-          output=$(jq -c '.output // empty' "$result" 2> /dev/null) || output=
-          status=$(jq -r '.status // empty' <<< "$output")
-          pr_url=$(jq -r '.prUrl // empty' <<< "$output")
-          blocker=$(jq -r '.blocker // empty' <<< "$output")
+
+          status=$(jq -r '.status // empty' <<< "${RESULT:-null}" 2> /dev/null) || status=
+          pr_url=$(jq -r '.prUrl // empty' <<< "${RESULT:-null}" 2> /dev/null) || pr_url=
+          blocker=$(jq -r '.blocker // empty' <<< "${RESULT:-null}" 2> /dev/null) || blocker=
           blocker=${blocker%.}
+          failure=$(printf '%s' "$FAILURE" | tr '\r\n' '  ')
+          failure=${failure%"${failure##*[![:space:]]}"}
+          failure=${failure%.}
 
           reason=
-          if [ -s "$dir/reason" ]; then
-            reason=$(cat "$dir/reason")
+          case $STATE in
+            waiting) reason="the agent asked a question that no one can answer during a run" ;;
+            failed) reason="the agent run failed: ${failure:-no details}" ;;
+          esac
+          if [ -n "$reason" ]; then
+            :
+          elif [ -z "$TURN" ]; then
+            reason="the job ended with status $JOB_STATUS before the agent started"
+          elif [ -z "$STATE" ] && [ "$JOB_STATUS" = failure ]; then
+            reason="the Agent runner stopped without reporting a state"
           elif [ "$JOB_STATUS" != success ]; then
             reason="the job ended with status $JOB_STATUS before a result"
-          elif [ "$exit_code" = 1 ]; then
-            reason="the agent run failed (exit 1)"
-          elif [ "$exit_code" = 2 ]; then
-            reason="the agent is waiting for an answer (exit 2)"
-          elif [ "$exit_code" != 0 ]; then
-            reason="the agent run exited ${exit_code:-without a code}"
-          elif [ -z "$output" ]; then
+          elif [ "$STATE" = no-result ] && [ "$TURN" = 0 ]; then
             reason="the agent returned no result"
+          elif [ "$STATE" = no-result ]; then
+            reason="the agent returned no result after $TURN CI round(s)"
           elif [ "$status" = blocked ] && [ -z "$pr_url" ]; then
             reason="agent error: blocked result requires a pull request"
           elif [ "$status" != delivered ]; then
@@ -508,7 +437,7 @@ jobs:
           fi
 
           if [ -z "$reason" ]; then
-            gh issue comment "$ISSUE_URL" --body "Artificer delivered $pr_url (result: $status). Run: $RUN_URL"
+            gh issue comment "$ISSUE_URL" --body "Artificer delivered $pr_url (result: $status). $links"
             exit 0
           fi
 
@@ -516,9 +445,15 @@ jobs:
           # artificer:ready again, they reconcile any pull request named here.
           body="Artificer failed: $reason."
           [ -n "$pr_url" ] && body="$body Pull request: $pr_url."
-          if [ "$status" = blocked ] && [ -n "$pr_url" ] && [ "$exit_code" = 0 ] && [ "$JOB_STATUS" = success ] && [ ! -s "$dir/reason" ]; then
+          if [ "$STATE" = result ] && [ "$status" = blocked ] && [ -n "$pr_url" ] && [ "$JOB_STATUS" = success ]; then
             body="Artificer blocked: ${blocker:-verification did not clear}. Draft pull request: $pr_url."
           fi
-          gh issue comment "$ISSUE_URL" --body "$body Run: $RUN_URL"
+          body="$body $links"
+          if [ "$STATE" = waiting ]; then
+            question=${QUESTION:-(the question text was not recorded)}
+            quoted="> ${question//$'\n'/$'\n'> }"
+            body="$body"$'\n\nThe agent asked:\n\n'"$quoted"$'\n\nAnswer it on this issue, then apply `artificer:ready` again.'
+          fi
+          gh issue comment "$ISSUE_URL" --body "$body"
           gh issue edit "$ISSUE_URL" --remove-label artificer:claimed || echo "::warning::Could not remove artificer:claimed"
           exit 1

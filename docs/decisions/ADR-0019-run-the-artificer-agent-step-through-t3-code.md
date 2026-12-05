@@ -127,3 +127,28 @@ concurrent runs, as decided in [#385](https://github.com/BjRo/darrow/issues/385)
   workflow.
 - A failed run can leave a branch or pull request behind with no claim on the
   issue. Reconciling it is manual.
+
+## Update, 2026-12-05: the agent step calls the Agent runner
+
+The decision above stands: T3 Code remains the layer, and only the agent step
+knows the harness. What changed is where that step's machinery lives.
+
+BjRo/darrow's installed Artificer workflow now calls the
+[Agent runner](../../actions/agent-runner/README.md) composite action at
+`BjRo/darrow/actions/agent-runner@runner-v0.1`. The runner release now pins T3
+and Claude Code, writes the managed policy, keeps the pairing token out of
+the log, streams the session and collects transcripts. Before, the workflow
+did all of that itself.
+
+The single CI follow-up became up to five written-out CI rounds. Each round
+waits for CI and sends the outcome to the same session. Repository variables
+set the job timeout, the session deadline, the number of rounds and the
+longest CI wait. The claim, the failure rule and the ADR-0017 departure above
+are unchanged.
+
+Decided in
+[Define Artificer migration and runner rollout](https://github.com/BjRo/darrow/issues/446#issuecomment-7440542884).
+The installed workflow moved first, in
+[Migrate BjRo/darrow's Artificer to the Agent runner](https://github.com/BjRo/darrow/issues/452).
+The `setup-artificer` template follows in
+[Migrate the setup-artificer template to the Agent runner](https://github.com/BjRo/darrow/issues/453).
