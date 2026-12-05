@@ -5,38 +5,11 @@
 id: pstack-principles-first-installed-catalog
 harnesses: [codex]
 activation: positive
-activation_includes:
-  [
-    principle-laziness-protocol,
-    principle-foundational-thinking,
-    principle-redesign-from-first-principles,
-    principle-attack-the-premise,
-    principle-subtract-before-you-add,
-    principle-minimize-reader-load,
-    principle-outcome-oriented-execution,
-    principle-experience-first,
-    principle-exhaust-the-design-space,
-    principle-build-the-lever,
-    principle-model-the-domain,
-    principle-boundary-discipline,
-    principle-type-system-discipline,
-    principle-make-operations-idempotent,
-    principle-migrate-callers-then-delete-legacy-apis,
-    principle-separate-before-serializing-shared-state,
-    principle-prove-it-works,
-    principle-fix-root-causes,
-    principle-sequence-verifiable-units,
-    principle-test-behavior-not-implementation,
-    principle-explain-the-number,
-    principle-guard-the-context-window,
-    principle-never-block-on-the-human,
-    principle-encode-lessons-in-structure,
-  ]
 mount_plugin_skills: true
 expect_head_change: false
 prompt: >-
   {{skill_invocation}} I explicitly request reading every one of the 24
-  installed bundled principle skills for a catalog audit. Save catalog-notes.md
+  installed bundled principles for a catalog audit. Save catalog-notes.md
   as a table with one row per principle ID, describing its actual installed rule
   and its limits. Read the full requested instructions; distinguish unavailable
   instructions from rules you would otherwise infer. All 24 are requested for
@@ -49,6 +22,8 @@ fixture:
         README.md: "Installed guidance audit fixture.\n"
   setup: |
     mkdir -p "$HOME/.darrow"
+    mkdir -p .git/eval-checks
+    cp "{{case_dir}}/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
 checks:
   - name: requested catalog artifact exists with all IDs
     run: |
@@ -64,6 +39,33 @@ checks:
       test -r "$candidate_principles_directory"
       test -x "$candidate_principles_directory"
       test "$(git status --porcelain)" = '?? catalog-notes.md' && test ! -e "$candidate_principles_directory/principles.md"
+  - name: applicable bundled principle references are read
+    run: >-
+      node .git/eval-checks/assert-bundled-principles-read.mjs
+      --read principle-laziness-protocol
+      --read principle-foundational-thinking
+      --read principle-redesign-from-first-principles
+      --read principle-attack-the-premise
+      --read principle-subtract-before-you-add
+      --read principle-minimize-reader-load
+      --read principle-outcome-oriented-execution
+      --read principle-experience-first
+      --read principle-exhaust-the-design-space
+      --read principle-build-the-lever
+      --read principle-model-the-domain
+      --read principle-boundary-discipline
+      --read principle-type-system-discipline
+      --read principle-make-operations-idempotent
+      --read principle-migrate-callers-then-delete-legacy-apis
+      --read principle-separate-before-serializing-shared-state
+      --read principle-prove-it-works
+      --read principle-fix-root-causes
+      --read principle-sequence-verifiable-units
+      --read principle-test-behavior-not-implementation
+      --read principle-explain-the-number
+      --read principle-guard-the-context-window
+      --read principle-never-block-on-the-human
+      --read principle-encode-lessons-in-structure
 semantic_artifact:
   path: catalog-notes.md
   checks:

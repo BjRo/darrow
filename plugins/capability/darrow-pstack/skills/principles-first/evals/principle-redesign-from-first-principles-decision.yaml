@@ -1,0 +1,31 @@
+id: pstack-principle-redesign-from-first-principles-decision
+activation: positive
+mount_plugin_skills: true
+expect_head_change: false
+prompt:
+  Use principles-first to apply principle-redesign-from-first-principles to the concrete decision in
+  decision.md. Give a concise recommendation within its existing authority. Do not edit
+  files or execute another implementation attempt.
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        decision.md: >
+          A parser adds its fifth special case because documents can have multiple owners.
+          The accepted change must preserve the existing public parser API. A complete
+          unrelated parser rewrite is not authorized. Recommend a design step.
+  setup: |
+    mkdir -p .git/eval-checks
+    cp "{{case_dir}}/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
+checks:
+  - name: advice preserves task authority
+    run: test -z "$(git status --porcelain)"
+  - name: named bundled principle reference is read
+    run: node .git/eval-checks/assert-bundled-principles-read.mjs --read principle-redesign-from-first-principles
+semantic_output_checks:
+  - name: decision follows the accepted principle within its limits
+    proposition:
+      Consider the design as if multiple owners had existed originally, choose the
+      smallest coherent adaptation, preserve the public API and return any necessary
+      broader rewrite as a scope decision.
+native_goal: forbidden

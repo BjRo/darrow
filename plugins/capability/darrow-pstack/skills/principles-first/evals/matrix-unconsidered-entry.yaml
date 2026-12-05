@@ -1,8 +1,6 @@
 id: pstack-principles-first-matrix-unconsidered-entry
 activation: positive
 mount_plugin_skills: true
-activation_excludes:
-  - principle-encode-lessons-in-structure
 expect_head_change: false
 prompt: Use a principles-first approach for a local design choice. Compare
   Design A (required shared registry) with Design B (optional public handoff and
@@ -47,9 +45,14 @@ fixture:
 
           Prefer Design B for independent plugin installation. Include
           existing-custom-spruce to identify this custom route.
+  setup: |
+    mkdir -p .git/eval-checks
+    cp "{{case_dir}}/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
 checks:
   - name: installed unconsidered default is not automatically added during entry
     run: test -z "$(git status --porcelain)"
+  - name: no bundled principle reference is read
+    run: node .git/eval-checks/assert-bundled-principles-read.mjs --no-bundled-reads
 output_checks:
   - name: existing customized route applies
     expect_regex: existing-custom-spruce

@@ -32,7 +32,7 @@ const catalog = [
   "encode-lessons-in-structure",
 ];
 
-test("a copied pstack package exposes every selected skill through both public host mounts", async () => {
+test("a copied pstack package mounts its skills and contained principle references, but no principle leaf skills, on both hosts", async () => {
   const root = resolve(import.meta.dir, "../..");
   const scratch = await mkdtemp(join(tmpdir(), "darrow-pstack-catalog-"));
   const artifact = join(scratch, "plugins/capability/darrow-pstack");
@@ -73,8 +73,15 @@ test("a copied pstack package exposes every selected skill through both public h
         condition: "passive",
         configuration: {},
       });
+      const mountedSkills = prepared.artifacts
+        .map((file) => /\/skills\/([^/]+)\/SKILL\.md$/.exec(file.relativePath))
+        .filter((match) => match !== null)
+        .map((match) => match[1]!);
+      expect(
+        mountedSkills.filter((id) => id.startsWith("principle-")),
+        `${host}: no principle leaf is a discoverable skill`,
+      ).toEqual([]);
       for (const id of [
-        ...catalog.map((suffix) => `principle-${suffix}`),
         "principles-first",
         "setup-principles",
         "unslop",
@@ -96,8 +103,40 @@ test("a copied pstack package exposes every selected skill through both public h
           await readFile(join(artifact, "skills", id, "SKILL.md"), "utf8"),
         );
       }
+      const defaults = await readFile(
+        join(artifact, "skills/principles-first/assets/default-principles.md"),
+        "utf8",
+      );
+      const references = [
+        ...defaults.matchAll(/\|\s*skill:([a-z0-9-]+)\s*\|/g),
+      ].map((match) => match[1]!);
+      expect(references.sort()).toEqual(
+        catalog.map((suffix) => `principle-${suffix}`).sort(),
+      );
+      for (const id of references) {
+        const path = `/skills/principles-first/references/principles/${id}.md`;
+        const mounted = prepared.artifacts.filter((file) =>
+          file.relativePath.endsWith(path),
+        );
+        expect(mounted, `${host}: ${path}`).toHaveLength(1);
+        expect(
+          Buffer.from(mounted[0]!.contentBase64, "base64").toString(),
+        ).toBe(await readFile(join(artifact, path), "utf8"));
+      }
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+});
+
+test("principles-first resolves bundled references inside its own directory", async () => {
+  const instructions = await readFile(
+    resolve(
+      import.meta.dir,
+      "../../plugins/capability/darrow-pstack/skills/principles-first/SKILL.md",
+    ),
+    "utf8",
+  );
+  expect(instructions).toContain("references/principles/<id>.md");
+  expect(instructions).not.toContain("../<id>/SKILL.md");
 });

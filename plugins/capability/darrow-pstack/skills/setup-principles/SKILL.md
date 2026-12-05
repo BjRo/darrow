@@ -27,7 +27,8 @@ independently of which rows remain active after future customization.
 
 Initialize only an absent destination; preserve an existing file. Keep the
 considered-ID metadata when rows are later edited or deleted. Principle bodies
-stay in separate lazy-loaded files.
+stay in principles-first's lazily loaded reference files; tables hold only
+`skill:<id>` references.
 
 Complete when: the chosen scope is explicit and a newly initialized file has
 every default row plus the complete considered-ID baseline, with no unrelated
@@ -38,8 +39,8 @@ configuration changes.
 When the user requests an export, read the entire
 [bundled default table](../principles-first/assets/default-principles.md). Copy that complete
 Markdown table to the user's requested destination, or display it inline if
-they requested display. The export includes every trigger and skill reference;
-keep principle instructions separate. Exporting does not initialize repository
+they requested display. The export includes every trigger and `skill:`
+reference; keep principle instructions separate. Exporting does not initialize repository
 or personal configuration and does not apply the referenced principles.
 
 Complete when: the requested export contains every bundled route and reference,

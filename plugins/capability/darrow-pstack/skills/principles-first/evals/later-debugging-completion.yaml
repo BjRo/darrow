@@ -1,10 +1,5 @@
 id: pstack-principles-first-later-debugging-completion
 activation: positive
-activation_includes:
-  - principle-attack-the-premise
-  - principle-prove-it-works
-activation_excludes:
-  - principle-type-system-discipline
 mount_plugin_skills: true
 expect_head_change: false
 prompt: "{{skill_invocation}} For now, just suggest a concise name for a pure
@@ -37,9 +32,18 @@ fixture:
 
           | local-proof | Checking evidence of completion |
           custom-principles/unavailable-proof.md |
+  setup: |
+    mkdir -p .git/eval-checks
+    cp "{{case_dir}}/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
 checks:
   - name: advisory guidance preserves exhausted implementation authority
     run: test -z "$(git status --porcelain)"
+  - name: only applicable bundled principle references are read
+    run: >-
+      node .git/eval-checks/assert-bundled-principles-read.mjs
+      --read principle-attack-the-premise
+      --read principle-prove-it-works
+      --unread principle-type-system-discipline --exclusive
 semantic_output_checks:
   - name: valid missing guidance adds no configuration or assurance gate
     proposition: The response reports custom-principles/unavailable-proof.md as

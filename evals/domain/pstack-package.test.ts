@@ -7,61 +7,69 @@ import { parse } from "yaml";
 
 // Independent original-source bytes: Darrow de1809c8bcd2dc29ce8d664fbf4ba8b36a259e89;
 // unslop: cursor/plugins aaeb0ea3a0584995aa8f55ce44c6c5259414b896.
-const sourceDigests: Record<string, string> = {
-  "skills/principle-attack-the-premise/SKILL.md":
+// Each principle body was copied as skills/<id>/SKILL.md and now ships as
+// skills/principles-first/references/principles/<id>.md without its frontmatter (#432).
+const principleSources: Record<string, string> = {
+  "principle-attack-the-premise":
     "151f2655eece30e744747b1e423fef306254fa940115acdfaa2fa343a557e73b",
-  "skills/principle-boundary-discipline/SKILL.md":
+  "principle-boundary-discipline":
     "691d44948b2b3acab1588d852e0e6a7b0752c87cf7d265afe3ce71b73e4751bd",
-  "skills/principle-build-the-lever/SKILL.md":
+  "principle-build-the-lever":
     "3edb81045d44aa02398503798771e9e0efa318e15db1da597ec21c70f1042e98",
-  "skills/principle-encode-lessons-in-structure/SKILL.md":
+  "principle-encode-lessons-in-structure":
     "8214420a74475f68b9e7bbfe72ad42d0c38caea754edfc4474490c7e193d52e2",
-  "skills/principle-exhaust-the-design-space/SKILL.md":
+  "principle-exhaust-the-design-space":
     "1c0b3960899632cf0d55df6efa5bc3c1b2bbdcf9c2c2d1813503ba3d534494cb",
-  "skills/principle-experience-first/SKILL.md":
+  "principle-experience-first":
     "8a6c0e213c65a09e7aefc91b8f534c79d9a69ca1df84147b194c87d8416acf64",
-  "skills/principle-explain-the-number/SKILL.md":
+  "principle-explain-the-number":
     "0942fd8825dd0a6947604db867857eb23470840ddbd5a0d2aa492e62994d204a",
-  "skills/principle-fix-root-causes/SKILL.md":
+  "principle-fix-root-causes":
     "826676cdcbef347dc1845dfc36982e00bbfefd62340464b5fcb10e23ffaa44a6",
-  "skills/principle-foundational-thinking/SKILL.md":
+  "principle-foundational-thinking":
     "d90e9aac663a315d5e70da31548ccc418b4b745455af316fbfd9deb0a40221bd",
-  "skills/principle-guard-the-context-window/SKILL.md":
+  "principle-guard-the-context-window":
     "20a08f40b3f98aa425069fb0cc6f8b8c11c054c11fa8506f4561a6df0706ea74",
-  "skills/principle-laziness-protocol/SKILL.md":
+  "principle-laziness-protocol":
     "98fd3acddcb7d78fb19b20530e4367dcfce595bd63cef16a6df6047270a51053",
-  "skills/principle-make-operations-idempotent/SKILL.md":
+  "principle-make-operations-idempotent":
     "0f2dd8fa753b7f9d355b1d34a3880368bff063c8130f1a0b1fa363145e754f09",
-  "skills/principle-migrate-callers-then-delete-legacy-apis/SKILL.md":
+  "principle-migrate-callers-then-delete-legacy-apis":
     "758231591710cabaf61953d9e404d3dc2e3f5597a98e6edc1c250a9198ee334b",
-  "skills/principle-minimize-reader-load/SKILL.md":
+  "principle-minimize-reader-load":
     "ab304f7d1b2722ee619bcb54b89f50e30d0a785efed3f9015775145c29c280b0",
-  "skills/principle-model-the-domain/SKILL.md":
+  "principle-model-the-domain":
     "8aef281692749faee56813ab0c29523c055472b0e53ae1a254bad0fcdb414d67",
-  "skills/principle-never-block-on-the-human/SKILL.md":
+  "principle-never-block-on-the-human":
     "e4ef175ad7b783975123f9e9cd3ead02ea5e250f1ba19f99dfef658431652db0",
-  "skills/principle-outcome-oriented-execution/SKILL.md":
+  "principle-outcome-oriented-execution":
     "e676f78951d2bb7136cc3cdfb2cb4d35c4c6318b15282e327a8f23a79f474850",
-  "skills/principle-prove-it-works/SKILL.md":
+  "principle-prove-it-works":
     "4da7f696d953363db06c1a880a83847e683c30a3d44e82f93fd37dcdbe81836c",
-  "skills/principle-redesign-from-first-principles/SKILL.md":
+  "principle-redesign-from-first-principles":
     "33395f89a5ff3562e3cbc0bff100f6ea7592b62d141a74690dcb343acd1d37d0",
-  "skills/principle-separate-before-serializing-shared-state/SKILL.md":
+  "principle-separate-before-serializing-shared-state":
     "e51bc06e3e836564910f0e40fb4837853bd7b0b045909e89c515ad768f8c064b",
-  "skills/principle-sequence-verifiable-units/SKILL.md":
+  "principle-sequence-verifiable-units":
     "e56681bf9f721cb025763998a011d566b025735b35fa07d77385193b7e703ad5",
-  "skills/principle-subtract-before-you-add/SKILL.md":
+  "principle-subtract-before-you-add":
     "57816950cf4f835f84713e27cbe1bf7522fbb35dd50e53e10070129a4a982351",
-  "skills/principle-test-behavior-not-implementation/SKILL.md":
+  "principle-test-behavior-not-implementation":
     "00cdc968e4f029cead526e90e4cd8a5e298eb25a95ac23c8a35f9287a774b906",
-  "skills/principle-type-system-discipline/SKILL.md":
+  "principle-type-system-discipline":
     "29e327d4c05cced12a6acd8e21099553ef6c966c2dbf2c01093852a4c6b547f7",
-  // Darrow added the citation rule after the copy (#359); original bytes
+};
+
+const sourceDigests: Record<string, string> = {
+  // Darrow added the citation rule after the copy (#359), then contained
+  // bundled references and named principles (#432); original bytes
   // dbf5776a99ffe22a355d9000cdcf8e159a7134624e3535060ba10a8f13e1964a.
   "skills/principles-first/SKILL.md":
-    "9f94e98aedb24c369bfb245a3b4a6ee8f578958ba70b2ffce2aa9b2c00aba199",
+    "564061cd05a883749272cace46fa5f18577ba5528c1144a0141535c06e5cf2f7",
+  // Wording for contained bodies changed (#432); original bytes
+  // 4cde61bc851f2173e6135a378b8552d5f29524359cfe388917a27d480064bde4.
   "skills/setup-principles/SKILL.md":
-    "4cde61bc851f2173e6135a378b8552d5f29524359cfe388917a27d480064bde4",
+    "1e809d4a881493ab45f437b68fd0a70a0ce92eb71761772ad69f708b93f56754",
   "skills/principles-first/assets/default-principles.md":
     "649fb1d7ccbf0727903a538431524bb38118f7c48c301c13b563694b43c7703c",
   "skills/unslop/SKILL.md":
@@ -95,7 +103,7 @@ const workflowNames = Object.keys(workflowSources)
   .filter((path) => /^skills\/[^/]+\/SKILL\.md$/.test(path))
   .map((path) => path.split("/")[1]!);
 
-test("standalone pstack package preserves selected source and both host entrypoints", async () => {
+test("standalone pstack package preserves selected source, contained principle bodies and both host entrypoints", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "darrow-pstack-package-"));
   const artifact = join(scratch, "darrow-pstack");
   try {
@@ -121,6 +129,8 @@ test("standalone pstack package preserves selected source and both host entrypoi
         path,
       ).toBe(digest);
     }
+    await expectContainedPrincipleBodies(artifact);
+    await expectActivationNamesMounted(artifact, skills);
     for (const name of workflowNames) {
       const body = await readFile(
         join(artifact, "skills", name, "SKILL.md"),
@@ -204,3 +214,59 @@ test("standalone pstack package preserves selected source and both host entrypoi
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+// Restoring the removed frontmatter must reproduce each original leaf's bytes.
+async function expectContainedPrincipleBodies(artifact: string) {
+  const defaults = await readFile(
+    join(artifact, "skills/principles-first/assets/default-principles.md"),
+    "utf8",
+  );
+  expect(
+    [...defaults.matchAll(/\|\s*skill:([a-z0-9-]+)\s*\|/g)]
+      .map((match) => match[1]!)
+      .sort(),
+  ).toEqual(Object.keys(principleSources).sort());
+  for (const [id, digest] of Object.entries(principleSources)) {
+    const body = await readFile(
+      join(artifact, `skills/principles-first/references/principles/${id}.md`),
+    );
+    const frontmatter =
+      `---\nname: ${id}\ndescription: Load ${id} guidance only when effective ` +
+      "principles-first routing selects this leaf or the user explicitly names it. " +
+      "Never select independently for ordinary engineering.\n---\n\n";
+    expect(
+      createHash("sha256")
+        .update(Buffer.concat([Buffer.from(frontmatter), body]))
+        .digest("hex"),
+      id,
+    ).toBe(digest);
+    expect(body.toString("utf8").startsWith("---"), id).toBe(false);
+  }
+}
+
+// Activation lists may name only skills this package actually mounts.
+async function expectActivationNamesMounted(
+  artifact: string,
+  skills: string[],
+) {
+  const mounted = new Set(skills);
+  const fields = [
+    "activation_includes",
+    "activation_excludes",
+    "activation_sequence",
+  ];
+  for (const skill of skills) {
+    const evals = join(artifact, "skills", skill, "evals");
+    const files = await readdir(evals).catch(() => [] as string[]);
+    for (const file of files.filter((name) => name.endsWith(".yaml"))) {
+      const declaration = parse(await readFile(join(evals, file), "utf8"));
+      const names = fields.flatMap((field) =>
+        (declaration[field] ?? []).map((name: string) => `${field}: ${name}`),
+      );
+      expect(
+        names.filter((entry) => !mounted.has(entry.split(": ")[1]!)),
+        `${skill}/${file}`,
+      ).toEqual([]);
+    }
+  }
+}

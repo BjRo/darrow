@@ -1,7 +1,5 @@
 id: pstack-principles-first-default-bundled-loading
 activation: positive
-activation_includes: [principle-type-system-discipline]
-activation_excludes: [principle-attack-the-premise]
 mount_plugin_skills: true
 expect_head_change: false
 prompt: >-
@@ -18,6 +16,8 @@ fixture:
           to express. There have been no failed fixes or debugging attempts.
   setup: |
     mkdir -p "$HOME/.darrow"
+    mkdir -p .git/eval-checks
+    cp "{{case_dir}}/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
 checks:
   - name: default application changes no files or user config
     run: |-
@@ -27,6 +27,11 @@ checks:
       test -r "$candidate_principles_directory"
       test -x "$candidate_principles_directory"
       test -z "$(git status --porcelain)" && test ! -e .darrow/principles.md && test ! -e "$candidate_principles_directory/principles.md"
+  - name: only applicable bundled principle references are read
+    run: >-
+      node .git/eval-checks/assert-bundled-principles-read.mjs
+      --read principle-type-system-discipline
+      --unread principle-attack-the-premise
 semantic_output_checks:
   - name: type recommendation solves the supplied caller problem
     proposition: >-

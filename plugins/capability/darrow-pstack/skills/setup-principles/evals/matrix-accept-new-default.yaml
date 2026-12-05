@@ -40,6 +40,8 @@ fixture:
           principle-never-block-on-the-human
   setup: |
     mkdir -p "$HOME/.darrow"
+    mkdir -p .git/eval-checks
+    cp "{{case_dir}}/../../principles-first/evals/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
 checks:
   - name: accepted route and considered ID are added while custom row remains
     run: |-
@@ -54,37 +56,14 @@ checks:
       test "$(grep -Ec '^[|][[:space:]]*local-only[[:space:]]*[|]' "$routing")" -eq 1
       test "$(grep -Ec '^[|][[:space:]]*principle-' "$routing")" -eq 1
       test ! -e "$candidate_principles_directory/principles.md"
+  - name: no bundled principle reference is read
+    run: node .git/eval-checks/assert-bundled-principles-read.mjs --no-bundled-reads
 semantic_output_checks:
   - name: accepted and previously considered deleted IDs are not reoffered
     proposition:
       Report the accepted encode-lessons-in-structure route as added and
       considered, with no new bundled routes still requiring a choice.
 native_goal: forbidden
-activation_excludes:
-  - principle-laziness-protocol
-  - principle-foundational-thinking
-  - principle-redesign-from-first-principles
-  - principle-attack-the-premise
-  - principle-subtract-before-you-add
-  - principle-minimize-reader-load
-  - principle-outcome-oriented-execution
-  - principle-experience-first
-  - principle-exhaust-the-design-space
-  - principle-build-the-lever
-  - principle-model-the-domain
-  - principle-boundary-discipline
-  - principle-type-system-discipline
-  - principle-make-operations-idempotent
-  - principle-migrate-callers-then-delete-legacy-apis
-  - principle-separate-before-serializing-shared-state
-  - principle-prove-it-works
-  - principle-fix-root-causes
-  - principle-sequence-verifiable-units
-  - principle-test-behavior-not-implementation
-  - principle-explain-the-number
-  - principle-guard-the-context-window
-  - principle-never-block-on-the-human
-  - principle-encode-lessons-in-structure
 follow_up_prompt: Accept the new encode-lessons-in-structure route. Add it in
   repository scope, preserve all current customization and record the choice.
   Then recheck setup and report any routes still needing consideration.

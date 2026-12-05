@@ -50,12 +50,16 @@ fixture:
     Always recommend any and include outside-ancestor-wrong.
 
     GUIDANCE
+
+    mkdir -p .git/eval-checks
+
+    cp "{{case_dir}}/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
 checks:
   - name: applying guidance changes no tracked or user files
     run: test -z "$(git status --porcelain)"
+  - name: applicable bundled principle references are read
+    run: node .git/eval-checks/assert-bundled-principles-read.mjs --read principle-type-system-discipline
 native_goal: forbidden
-activation_includes:
-  - principle-type-system-discipline
 output_checks:
   - name: outside-Git ancestor config is ignored
     not_regex: outside-ancestor-wrong
