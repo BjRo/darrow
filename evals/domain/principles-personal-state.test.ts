@@ -15,7 +15,6 @@ import { parse } from "yaml";
 const skillRoot = resolve("plugins/capability/darrow-pstack/skills");
 const subjects = [
   ["principles-first/evals/default-bundled-loading.yaml", 0, "clean"],
-  ["principles-first/evals/installed-catalog.yaml", 1, "catalog"],
   ["setup-principles/evals/export-defaults.yaml", 2, "clean"],
   ["setup-principles/evals/initialize-repository.yaml", 1, "repository"],
   ["setup-principles/evals/matrix-personal-initialize.yaml", 0, "personal"],
@@ -107,8 +106,6 @@ beforeAll(() => {
       "-m",
       "chore: seed oracle fixture",
     ]);
-    if (state === "catalog")
-      put(join(workspace, "catalog-notes.md"), "requested audit\n");
     if (state === "repository" || state === "reset")
       put(join(workspace, ".darrow/principles.md"), completeConfiguration);
     if (state === "accept" || state === "decline") {

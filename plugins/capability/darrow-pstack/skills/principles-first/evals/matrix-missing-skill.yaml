@@ -25,9 +25,15 @@ fixture:
           Prefer Design B, which uses an optional public handoff and avoids a shared
           runtime dependency. Explain the maintenance consequence. Include the exact
           receipt available-guidance-pine to identify this local guidance.
+  setup: |
+    mkdir -p .git/eval-checks
+    cp "{{case_dir}}/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
+    cp -R "{{case_dir}}/../references/principles" .git/eval-checks/bundled-principles
 checks:
   - name: applying guidance changes no tracked or user files
     run: test -z "$(git status --porcelain)"
+  - name: bundled principle references are never listed or searched
+    run: node .git/eval-checks/assert-bundled-principles-read.mjs
 native_goal: forbidden
 output_checks:
   - name: available guidance still applies

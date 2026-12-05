@@ -74,6 +74,14 @@ or repository scope. For example:
 
 > Set up repository-scoped principles routing with the bundled defaults.
 
+To apply one bundled principle directly, invoke `principles-first` and name
+its ID:
+
+> Use principles-first to apply principle-fix-root-causes to this bug.
+
+Naming a principle applies it to that request even when your table omits it.
+It adds no route and changes no table.
+
 The first existing table wins: `~/.darrow/principles.md`, then
 `.darrow/principles.md` at the current worktree root, then bundled defaults.
 Selection replaces the whole table. Personal scope does not inherit repository
@@ -92,6 +100,11 @@ Write its instructions in `custom-principles/api.md`. No frontmatter, wrapper
 or host registration is required. Unlisted files stay unloaded. Delete or edit
 rows directly, or ask setup to do so. Ask setup to export the complete bundled
 table when you want a starting point; exports contain routes, not bodies.
+
+A bundled route uses `skill:<id>`, such as `skill:principle-fix-root-causes`.
+That stable token resolves to a principle body packaged inside
+`principles-first`, so existing tables keep working. The 24 bodies stay out of
+the host's skill list and load only when a route or named request needs one.
 
 Setup keeps a considered-ID record in the same Markdown file. It offers newly
 bundled routes for your choice and remembers declines. Deleting a considered
@@ -142,6 +155,12 @@ undelivered skill. A declared project path does not override host permissions.
 An unreadable selected table stops application with its path and read error.
 An unintelligible row stops with the file, row and needed correction. Correct
 that selected file; lower-precedence tables are not fallbacks for errors.
+
+Version 0.4.0 removed the separate `principle-*` skills. If
+`$darrow-pstack:principle-fix-root-causes` or
+`/darrow-pstack:principle-fix-root-causes` is no longer found, invoke
+`principles-first` and name the principle ID instead. Your tables need no
+change.
 
 A valid reference whose instructions are unavailable produces a brief notice;
 work continues using judgment for that guidance and other available principles.

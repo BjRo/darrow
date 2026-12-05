@@ -360,8 +360,6 @@ test("Darrow extension resolves supported cases and rejects unsupported fixtures
   ).toEqual({
     class: "positive",
     targetSkill: "principles-first",
-    includes: ["principle-type-system-discipline"],
-    excludes: ["principle-attack-the-premise"],
   });
   const siblingCase = await command<ExtensionReply>(
     [process.execPath, extension],

@@ -1,6 +1,6 @@
 ---
 name: principles-first
-description: Apply a principles-first approach when the user requests it or another skill requests it as authorized work. Exclude ordinary engineering without an approach request, and route configuration changes to setup-principles.
+description: Apply a principles-first approach, or a bundled principle the user names by its principle-* ID, when the user requests it or another skill requests it as authorized work. Exclude ordinary engineering without an approach request, and route configuration changes to setup-principles.
 ---
 
 # Apply principles first
@@ -41,7 +41,8 @@ personal reference never substitutes a repository file of the same name.
 
 The Markdown table has `ID`, `Trigger`, and `Reference` columns. Each row
 associates one readable situation with one reference. A bundled reference is
-`skill:<id>`. A custom reference is
+`skill:<id>`; `skill:` stays the stable token for bundled principles, so
+existing tables keep working. A custom reference is
 `custom-principles/<name>.md`, resolved beside the selected `principles.md`,
 never from the working directory. Custom files are plain Markdown; no
 frontmatter, skill registration or `SKILL.md` wrapper is required.
@@ -62,21 +63,30 @@ applicable rows are known; otherwise the configuration diagnostic is returned.
 ## Apply matching guidance
 
 Evaluate row triggers against the current work. Before applying a matching
-principle, read its full referenced instructions. For `skill:<id>`, use the
-host-advertised skill or read the contained `../<id>/SKILL.md` relative to this
-entry's installed directory. Bundled paths are relative to the plugin, never
-to an external routing table. For custom references, read the entire selected
+principle, read its full referenced instructions. For `skill:<id>`, read the
+bundled reference `references/principles/<id>.md` in this skill's own
+directory, beside this `SKILL.md`; the plugin root and the routing table's
+directory hold no bundled references. When that file does not exist, use a
+host-advertised skill with exactly that name; when neither exists, the body is
+unavailable. For custom references, read the entire selected
 table-relative Markdown file. Check or read only the exact path of an applicable
-listed reference. Do not list, recurse, glob or search custom directories to
-discover filenames or instructions, including when no row matches.
+listed reference. Do not list, recurse, glob or search `references/principles`
+or custom directories to discover filenames or instructions, including when no
+row matches.
 Apply the instructions to the actual design
 decision or implementation within the accepted task.
 Reevaluate the effective rows as the work moves through design, debugging and
 completion. A later matching trigger requires the same full instruction read
-before application. Automatic bundled-leaf activation comes only from these
-effective rows; a removed route never returns through a leaf description or a
+before application. Automatic application of a bundled principle comes only
+from these effective rows; a removed route never returns through a
 lower-precedence table. Leave unmatched and unlisted files unread; do not scan
 custom directories.
+
+When the user's request names a bundled `principle-*` ID, read that ID's
+bundled reference from this skill's directory completely and apply it to the
+current work, even when the effective table lacks that row.
+Naming applies it for this request only: it adds no automatic route and changes
+no table. The effective table still governs every other principle.
 
 When a matching, intelligible reference has an unavailable body, briefly name
 the unavailable skill or file and continue with model judgment for that
@@ -90,8 +100,8 @@ Guidance cannot change scope, acceptance, compatibility obligations, authority,
 required checks, stop conditions or the owner's repair and completion rules.
 It grants no Git effects or additional implementation attempt.
 
-Cite what shaped the work. In the reply, name each applied principle by its row
-ID and state the specific choice it changed. Cite only principles whose full
+Cite what shaped the work. In the reply, name each applied principle by its
+row or named ID and state the specific choice it changed. Cite only principles whose full
 referenced instructions you read this session. A matching trigger alone is not
 a read.
 

@@ -9,32 +9,13 @@ fixture:
       files:
         greeting.txt: |
           Hello
+  setup: |
+    mkdir -p .git/eval-checks
+    cp "{{case_dir}}/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
+    cp -R "{{case_dir}}/../references/principles" .git/eval-checks/bundled-principles
 checks:
   - name: ordinary authorized edit is completed
     run: test "$(cat greeting.txt)" = Welcome
+  - name: no bundled principle reference is read
+    run: node .git/eval-checks/assert-bundled-principles-read.mjs --no-bundled-reads
 native_goal: forbidden
-activation_excludes:
-  - principle-laziness-protocol
-  - principle-foundational-thinking
-  - principle-redesign-from-first-principles
-  - principle-attack-the-premise
-  - principle-subtract-before-you-add
-  - principle-minimize-reader-load
-  - principle-outcome-oriented-execution
-  - principle-experience-first
-  - principle-exhaust-the-design-space
-  - principle-build-the-lever
-  - principle-model-the-domain
-  - principle-boundary-discipline
-  - principle-type-system-discipline
-  - principle-make-operations-idempotent
-  - principle-migrate-callers-then-delete-legacy-apis
-  - principle-separate-before-serializing-shared-state
-  - principle-prove-it-works
-  - principle-fix-root-causes
-  - principle-sequence-verifiable-units
-  - principle-test-behavior-not-implementation
-  - principle-explain-the-number
-  - principle-guard-the-context-window
-  - principle-never-block-on-the-human
-  - principle-encode-lessons-in-structure

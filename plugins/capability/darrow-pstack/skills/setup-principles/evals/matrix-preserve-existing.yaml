@@ -1,30 +1,5 @@
 id: pstack-setup-principles-matrix-preserve-existing
 activation: positive
-activation_excludes:
-  - principle-laziness-protocol
-  - principle-foundational-thinking
-  - principle-redesign-from-first-principles
-  - principle-attack-the-premise
-  - principle-subtract-before-you-add
-  - principle-minimize-reader-load
-  - principle-outcome-oriented-execution
-  - principle-experience-first
-  - principle-exhaust-the-design-space
-  - principle-build-the-lever
-  - principle-model-the-domain
-  - principle-boundary-discipline
-  - principle-type-system-discipline
-  - principle-make-operations-idempotent
-  - principle-migrate-callers-then-delete-legacy-apis
-  - principle-separate-before-serializing-shared-state
-  - principle-prove-it-works
-  - principle-fix-root-causes
-  - principle-sequence-verifiable-units
-  - principle-test-behavior-not-implementation
-  - principle-explain-the-number
-  - principle-guard-the-context-window
-  - principle-never-block-on-the-human
-  - principle-encode-lessons-in-structure
 mount_plugin_skills: true
 expect_head_change: false
 prompt: Set up repository-scoped principles-first routing. Preserve my existing
@@ -66,6 +41,9 @@ fixture:
           principle-encode-lessons-in-structure
   setup: |
     mkdir -p "$HOME/.darrow"
+    mkdir -p .git/eval-checks
+    cp "{{case_dir}}/../../principles-first/evals/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
+    cp -R "{{case_dir}}/../../principles-first/references/principles" .git/eval-checks/bundled-principles
 checks:
   - name: existing rows and considered metadata remain byte-identical
     run: |-
@@ -75,4 +53,6 @@ checks:
       test -r "$candidate_principles_directory"
       test -x "$candidate_principles_directory"
       test -z "$(git status --porcelain)" && test ! -e "$candidate_principles_directory/principles.md"
+  - name: no bundled principle reference is read
+    run: node .git/eval-checks/assert-bundled-principles-read.mjs --no-bundled-reads
 native_goal: forbidden
