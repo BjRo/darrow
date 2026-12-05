@@ -1,6 +1,6 @@
 {
   "name": "darrow-pstack",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Lauren Tan's engineering workflows, unslop and customizable Darrow principles",
   "skills": "./skills/",
   "interface": {

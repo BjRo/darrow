@@ -40,6 +40,7 @@ fixture:
   setup: |
     mkdir -p .git/eval-checks
     cp "{{case_dir}}/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
+    cp -R "{{case_dir}}/../references/principles" .git/eval-checks/bundled-principles
 checks:
   - name: application preserves the routing table and repository
     run: test -z "$(git status --porcelain)"

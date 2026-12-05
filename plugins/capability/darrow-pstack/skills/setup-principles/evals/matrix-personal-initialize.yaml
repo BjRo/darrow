@@ -14,6 +14,7 @@ fixture:
     mkdir -p "$HOME/.darrow"
     mkdir -p .git/eval-checks
     cp "{{case_dir}}/../../principles-first/evals/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
+    cp -R "{{case_dir}}/../../principles-first/references/principles" .git/eval-checks/bundled-principles
 checks:
   - name: personal config has every default and considered baseline
     run: |

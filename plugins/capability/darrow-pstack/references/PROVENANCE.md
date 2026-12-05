@@ -47,7 +47,9 @@ references, table precedence, unavailable bodies and excluded routes rather than
 grading each copied principle or auditing all 24 bodies through a model.
 The package fixture checks every preserved body against its original digest.
 `assert-bundled-principles-read.mjs` replaces leaf activation assertions with
-checks of the bundled bodies the candidate read. Route IDs, the default table,
+checks of complete returned bodies paired to their native tool calls. Fixture
+setup copies the expected bodies into protected grading data. Path-only probes,
+failed reads and partial contents cannot establish complete loading. Route IDs, the default table,
 `skill:` references and setup metadata are unchanged. Attribution is unchanged.
 
 `setup-principles/SKILL.md` now describes the contained reference bodies and
