@@ -1,0 +1,245 @@
+# Agent runner: contract tests on every change, hosted Claude evidence on demand.
+#
+# The hosted job runs real Claude sessions through ./actions/agent-runner. It
+# runs on manual dispatch, or on a pull request from this repository labelled
+# agent-runner:hosted-evidence. It needs the CLAUDE_CODE_OAUTH_TOKEN secret.
+name: Agent runner
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - actions/agent-runner/**
+      - .github/workflows/agent-runner.yml
+  push:
+    branches: [main]
+    paths:
+      - actions/agent-runner/**
+      - .github/workflows/agent-runner.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash actions/agent-runner/tests/agent-runner.test.sh
+
+  hosted:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(github.event.pull_request.labels.*.name, 'agent-runner:hosted-evidence'))
+    needs: contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: agent-runner-hosted-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      MODEL: claude-sonnet-5-5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: One turn returns a result
+        id: one
+        uses: ./actions/agent-runner
+        with:
+          prompt: >-
+            This is a test of the runner. Do not use any tool except the one that
+            submits your result. Submit the result {"status": "ready"}.
+          result-schema: >-
+            {"type": "object", "properties": {"status": {"const": "ready"}},
+            "required": ["status"], "additionalProperties": false}
+          model: ${{ env.MODEL }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github-token: ${{ github.token }}
+          deadline-minutes: "45"
+          max-follow-ups: "2"
+
+      - name: Check the one-turn result
+        env:
+          STATE: ${{ steps.one.outputs.state }}
+          RESULT: ${{ steps.one.outputs.result }}
+        run: |
+          test "$STATE" = result
+          jq -e '.status == "ready"' <<< "$RESULT"
+
+      - name: Start a session that waits for CI
+        id: ci
+        uses: ./actions/agent-runner
+        with:
+          prompt: >-
+            This is a test of the runner. Pretend you pushed a fix to a pull
+            request and now wait for CI. Do not edit files or run commands.
+            Reply with one sentence saying you are waiting for CI, and submit
+            no result yet. I will send the CI outcome.
+          model: ${{ env.MODEL }}
+
+      - name: Check that the turn ended without a result
+        env:
+          STATE: ${{ steps.ci.outputs.state }}
+          SESSION: ${{ steps.ci.outputs.session-id }}
+        run: |
+          test "$STATE" = no-result
+          test -n "$SESSION"
+
+      - name: Send a failed CI outcome
+        id: ci-failed
+        uses: ./actions/agent-runner
+        with:
+          session-id: ${{ steps.ci.outputs.session-id }}
+          prompt: >-
+            CI on abc123: failed. The check `unit` reports `expected 2, got 3`
+            in add.test.ts. Do not edit files. Submit a result with ci "failed"
+            and, as reaction, one sentence on what you would change.
+          result-schema: >-
+            {"type": "object", "properties": {"ci": {"enum": ["failed", "passed"]},
+            "reaction": {"type": "string", "minLength": 1}},
+            "required": ["ci", "reaction"], "additionalProperties": false}
+
+      - name: Send a passed CI outcome
+        id: ci-passed
+        uses: ./actions/agent-runner
+        with:
+          session-id: ${{ steps.ci.outputs.session-id }}
+          prompt: >-
+            CI on def456: passed. Submit a result with ci "passed" and, as
+            reaction, one sentence on what you would do next.
+          result-schema: >-
+            {"type": "object", "properties": {"ci": {"enum": ["failed", "passed"]},
+            "reaction": {"type": "string", "minLength": 1}},
+            "required": ["ci", "reaction"], "additionalProperties": false}
+
+      - name: Check the follow-ups reached the same session
+        env:
+          SESSION: ${{ steps.ci.outputs.session-id }}
+          FAILED_SESSION: ${{ steps.ci-failed.outputs.session-id }}
+          FAILED_RESULT: ${{ steps.ci-failed.outputs.result }}
+          PASSED_SESSION: ${{ steps.ci-passed.outputs.session-id }}
+          PASSED_RESULT: ${{ steps.ci-passed.outputs.result }}
+        run: |
+          test "$FAILED_SESSION" = "$SESSION"
+          test "$PASSED_SESSION" = "$SESSION"
+          jq -e '.ci == "failed" and (.reaction | length > 0)' <<< "$FAILED_RESULT"
+          jq -e '.ci == "passed"' <<< "$PASSED_RESULT"
+
+      - name: End a schema-bound turn without a result
+        id: none
+        uses: ./actions/agent-runner
+        with:
+          prompt: >-
+            This is a test of the runner. Reply with the single word "done".
+            Do not call any tool, including the one that submits a result.
+          result-schema: '{"type": "object"}'
+          model: ${{ env.MODEL }}
+
+      - name: Check that no result is not a failure
+        env:
+          STATE: ${{ steps.none.outputs.state }}
+          RESULT: ${{ steps.none.outputs.result }}
+        run: |
+          test "$STATE" = no-result
+          test -z "$RESULT"
+
+      - name: Try to ask a question
+        id: question
+        uses: ./actions/agent-runner
+        with:
+          prompt: >-
+            This is a test of the runner. If you have a tool for asking the user
+            a question, use it to ask which colour they prefer. Then submit a
+            result with asked true if a question reached the user, else false.
+          result-schema: >-
+            {"type": "object", "properties": {"asked": {"type": "boolean"}},
+            "required": ["asked"], "additionalProperties": false}
+          model: ${{ env.MODEL }}
+
+      - name: Check that questions are turned off
+        env:
+          STATE: ${{ steps.question.outputs.state }}
+        run: test "$STATE" = result || test "$STATE" = no-result
+
+      - name: Run a scheduled-style scan with an issue-filing schema
+        id: scan
+        uses: ./actions/agent-runner
+        with:
+          prompt: >-
+            Documentation-drift trial for the runner. Scope: README.md and
+            docs/glossary.md in this checkout. Authoritative sources: the files
+            in this repository. Filing destination: none. Do not create, edit or
+            comment on any issue or pull request, and do not edit files. Read the
+            scope and report at most two possible drift findings as issues you
+            would file. Submit the result.
+          result-schema: >-
+            {"type": "object", "properties": {
+            "coverage": {"enum": ["complete", "partial"]},
+            "issues": {"type": "array", "maxItems": 2, "items": {"type": "object",
+            "properties": {"title": {"type": "string"}, "existing": {"type": ["string", "null"]}},
+            "required": ["title", "existing"], "additionalProperties": false}},
+            "failure": {"type": ["string", "null"]}},
+            "required": ["coverage", "issues", "failure"], "additionalProperties": false}
+          model: ${{ env.MODEL }}
+
+      - name: Check the scan result
+        env:
+          STATE: ${{ steps.scan.outputs.state }}
+          RESULT: ${{ steps.scan.outputs.result }}
+        run: |
+          test "$STATE" = result
+          jq -e '.coverage == "complete" or .coverage == "partial"' <<< "$RESULT"
+
+      - name: Fail on a model that does not exist
+        id: bad-model
+        continue-on-error: true
+        uses: ./actions/agent-runner
+        with:
+          prompt: This is a test of the runner. Reply with "hello".
+          model: claude-does-not-exist-0
+
+      # T3 refuses a schema over 32,000 characters before the turn starts.
+      - name: Build a schema T3 refuses
+        id: big-schema
+        run: |
+          padding=$(head -c 33000 /dev/zero | tr '\0' x)
+          echo "schema=$(jq -nc --arg d "$padding" '{type: "object", description: $d}')" >> "$GITHUB_OUTPUT"
+
+      - name: Fail on a schema T3 refuses
+        id: bad-schema
+        continue-on-error: true
+        uses: ./actions/agent-runner
+        with:
+          prompt: This is a test of the runner. Submit an empty object.
+          result-schema: ${{ steps.big-schema.outputs.schema }}
+          model: ${{ env.MODEL }}
+
+      - name: Fail on an unsupported provider
+        id: bad-provider
+        continue-on-error: true
+        uses: ./actions/agent-runner
+        with:
+          prompt: This is a test of the runner.
+          provider: codex
+
+      - name: Check the execution failures
+        env:
+          MODEL_OUTCOME: ${{ steps.bad-model.outcome }}
+          MODEL_STATE: ${{ steps.bad-model.outputs.state }}
+          MODEL_FAILURE: ${{ steps.bad-model.outputs.failure }}
+          SCHEMA_OUTCOME: ${{ steps.bad-schema.outcome }}
+          SCHEMA_STATE: ${{ steps.bad-schema.outputs.state }}
+          SCHEMA_FAILURE: ${{ steps.bad-schema.outputs.failure }}
+          PROVIDER_OUTCOME: ${{ steps.bad-provider.outcome }}
+          PROVIDER_FAILURE: ${{ steps.bad-provider.outputs.failure }}
+        run: |
+          printf 'model: %s\nschema: %s\nprovider: %s\n' "$MODEL_FAILURE" "$SCHEMA_FAILURE" "$PROVIDER_FAILURE"
+          test "$MODEL_OUTCOME" = failure
+          test "$MODEL_STATE" = failed
+          test "$SCHEMA_OUTCOME" = failure
+          test "$SCHEMA_STATE" = failed
+          test "$PROVIDER_OUTCOME" = failure
+          case $PROVIDER_FAILURE in "unsupported provider: codex"*) ;; *) exit 1 ;; esac

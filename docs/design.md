@@ -81,6 +81,14 @@ only step that knows the harness. On failure, Artificer releases its claim and
 a retry starts a new run, which departs from ADR-0017. See
 [ADR-0019](decisions/ADR-0019-run-the-artificer-agent-step-through-t3-code.md).
 
+The [Agent runner](../actions/agent-runner/README.md) is the shared GitHub
+composite action for that agent step. It runs a caller's prompt in a T3 Code
+session inside the caller's job, sends follow-ups such as CI outcomes to the
+same session, and reports execution state. It has its own `runner-v*` release
+tags, separate from plugin versions. Workflows keep triggers, permissions,
+claims, labels, comments and the meaning of task results. The recipe keeps
+engineering decisions and completion.
+
 ## Skills and helpers
 
 Skills own intent, judgment, authority and material choices. Bundled helpers

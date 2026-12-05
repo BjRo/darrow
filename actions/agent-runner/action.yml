@@ -1,0 +1,162 @@
+name: Darrow Agent runner
+description: >-
+  Run a caller-supplied prompt in a T3 Code agent session inside the calling
+  job, and send follow-up messages to the same session. Reports the execution
+  state, the session, the reply and any schema-bound result; the caller
+  interprets task outcomes. See README.md in this directory.
+
+inputs:
+  prompt:
+    description: >-
+      The complete message to send, including any recipe invocation and its
+      arguments. The runner adds nothing to it.
+    required: true
+  session-id:
+    description: >-
+      Empty starts a new session. A session ID from an earlier call in this job
+      sends the prompt as a follow-up to that session.
+    default: ""
+  result-schema:
+    description: >-
+      Optional JSON Schema, as JSON text. T3 asks the agent to submit a result
+      that matches it and rejects results that do not.
+    default: ""
+  provider:
+    description: "T3 provider ID. Start only. Default: claudeAgent, the only supported provider."
+    default: ""
+  model:
+    description: "Model for the session. Start only. Default: the provider's default."
+    default: ""
+  marketplaces:
+    description: >-
+      Plugin marketplace sources, separated by spaces. `.` is the working
+      directory. Start only.
+    default: ""
+  plugins:
+    description: "Plugins to install as name@marketplace, separated by spaces. Start only."
+    default: ""
+  claude-code-oauth-token:
+    description: "Claude credential from `claude setup-token`. Start only; only t3 serve receives it."
+    default: ""
+  anthropic-api-key:
+    description: "Alternative Claude credential. Start only; only t3 serve receives it."
+    default: ""
+  github-token:
+    description: "Token the agent's gh and API calls use, as GH_TOKEN. Start only."
+    default: ""
+  t3-version:
+    description: "Exact T3 CLI version. Start only. Default: the version this runner release tested."
+    default: ""
+  provider-cli-version:
+    description: "Exact provider CLI version. Start only. Default: the version this runner release tested."
+    default: ""
+  allow-questions:
+    description: >-
+      true lets the agent ask questions. No one can answer them in a run, so a
+      question ends the call as `waiting`. Start only. Default: false.
+    default: ""
+  deadline-minutes:
+    description: "Minutes the session may run across its start and follow-ups. Start only. Default: 180."
+    default: ""
+  max-follow-ups:
+    description: "Follow-ups the session accepts. Start only. Default: 3."
+    default: ""
+  working-directory:
+    description: "Directory T3 works in. Start only. Default: the workspace."
+    default: ""
+  transcript-retention-days:
+    description: >-
+      Days to keep the provider's transcripts as a run artifact. 0 uploads
+      none. Anyone who can read the repository can download them. A transcript
+      that contains a recorded secret value is never uploaded.
+    default: "0"
+  transcript-artifact-name:
+    description: "Artifact name for the transcripts. Default: agent-runner-transcripts-<job>-<attempt>."
+    default: ""
+
+outputs:
+  state:
+    description: >-
+      result: the turn ended with a schema-valid result. no-result: the turn
+      ended without one. waiting: the agent asked a question no one can answer
+      here. failed: the runner, T3 or the agent run failed. The action fails on
+      waiting and failed.
+    value: ${{ steps.run.outputs.state }}
+  session-id:
+    description: The T3 thread ID, for follow-ups and diagnostics.
+    value: ${{ steps.run.outputs.session-id }}
+  response:
+    description: The agent's last reply, cut at 60,000 bytes.
+    value: ${{ steps.run.outputs.response }}
+  result:
+    description: The schema-valid result as compact JSON, when state is result.
+    value: ${{ steps.run.outputs.result }}
+  failure:
+    description: Why the call failed or is waiting.
+    value: ${{ steps.run.outputs.failure }}
+  pending-question:
+    description: The question the agent asked, when state is waiting and the provider recorded it.
+    value: ${{ steps.run.outputs.pending-question }}
+  call-dir:
+    description: Directory with this call's T3 output and error log.
+    value: ${{ steps.run.outputs.call-dir }}
+  transcript-url:
+    description: URL of the uploaded transcript artifact, when one was uploaded.
+    value: ${{ steps.upload.outputs.artifact-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run the agent session
+      id: run
+      shell: bash
+      env:
+        AR_PROMPT: ${{ inputs.prompt }}
+        AR_SESSION_ID: ${{ inputs.session-id }}
+        AR_RESULT_SCHEMA: ${{ inputs.result-schema }}
+        AR_PROVIDER: ${{ inputs.provider }}
+        AR_MODEL: ${{ inputs.model }}
+        AR_MARKETPLACES: ${{ inputs.marketplaces }}
+        AR_PLUGINS: ${{ inputs.plugins }}
+        AR_CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
+        AR_ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        AR_GITHUB_TOKEN: ${{ inputs.github-token }}
+        AR_T3_VERSION: ${{ inputs.t3-version }}
+        AR_PROVIDER_CLI_VERSION: ${{ inputs.provider-cli-version }}
+        AR_ALLOW_QUESTIONS: ${{ inputs.allow-questions }}
+        AR_DEADLINE_MINUTES: ${{ inputs.deadline-minutes }}
+        AR_MAX_FOLLOW_UPS: ${{ inputs.max-follow-ups }}
+        AR_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/run.sh"
+
+    - name: Collect the evidence
+      id: evidence
+      if: always()
+      shell: bash
+      env:
+        AR_TRANSCRIPT_DAYS: ${{ inputs.transcript-retention-days }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/evidence.sh"
+
+    - name: Upload the transcripts
+      id: upload
+      if: always() && steps.evidence.outputs.upload == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.transcript-artifact-name || format('agent-runner-transcripts-{0}-{1}', github.job, github.run_attempt) }}
+        path: ${{ runner.temp }}/agent-runner/transcripts
+        retention-days: ${{ inputs.transcript-retention-days }}
+        overwrite: true
+
+    - name: Report the outcome
+      if: always()
+      shell: bash
+      env:
+        STATE: ${{ steps.run.outputs.state }}
+        FAILURE: ${{ steps.run.outputs.failure }}
+      run: |
+        case $STATE in
+          result | no-result) exit 0 ;;
+          "") echo "::error::The Agent runner stopped without reporting a state" ;;
+          *) echo "::error::Agent runner $STATE: ${FAILURE//[$'\r\n']/ }" ;;
+        esac
+        exit 1
