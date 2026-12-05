@@ -201,13 +201,20 @@ jobs:
           prompt: This is a test of the runner. Reply with "hello".
           model: claude-does-not-exist-0
 
+      # T3 refuses a schema over 32,000 characters before the turn starts.
+      - name: Build a schema T3 refuses
+        id: big-schema
+        run: |
+          padding=$(head -c 33000 /dev/zero | tr '\0' x)
+          echo "schema=$(jq -nc --arg d "$padding" '{type: "object", description: $d}')" >> "$GITHUB_OUTPUT"
+
       - name: Fail on a schema T3 refuses
         id: bad-schema
         continue-on-error: true
         uses: ./actions/agent-runner
         with:
           prompt: This is a test of the runner. Submit an empty object.
-          result-schema: '{"type": "nonsense"}'
+          result-schema: ${{ steps.big-schema.outputs.schema }}
           model: ${{ env.MODEL }}
 
       - name: Fail on an unsupported provider
@@ -230,7 +237,9 @@ jobs:
           PROVIDER_FAILURE: ${{ steps.bad-provider.outputs.failure }}
         run: |
           printf 'model: %s\nschema: %s\nprovider: %s\n' "$MODEL_FAILURE" "$SCHEMA_FAILURE" "$PROVIDER_FAILURE"
-          test "$MODEL_OUTCOME" = failure && test "$MODEL_STATE" = failed
-          test "$SCHEMA_OUTCOME" = failure && test "$SCHEMA_STATE" = failed
+          test "$MODEL_OUTCOME" = failure
+          test "$MODEL_STATE" = failed
+          test "$SCHEMA_OUTCOME" = failure
+          test "$SCHEMA_STATE" = failed
           test "$PROVIDER_OUTCOME" = failure
           case $PROVIDER_FAILURE in "unsupported provider: codex"*) ;; *) exit 1 ;; esac

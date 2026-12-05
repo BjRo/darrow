@@ -244,6 +244,10 @@ start() {
 
   deadline=$(($(date +%s) + deadline_minutes * 60))
   cd "$project_dir" || finish failed "working-directory does not exist"
+  # The watcher follows the one thread that is new after this list.
+  t3 thread list --project . --base-dir "$T3_BASE" --json 2> /dev/null |
+    jq -r '.[].threadId // empty' 2> /dev/null > "$call_dir/known-threads"
+  export AR_KNOWN_THREADS=$call_dir/known-threads
   local code=0
   run_t3 "$deadline" thread start . "$AR_PROMPT" --provider "$provider" \
     ${AR_MODEL:+--model "$AR_MODEL"} || code=$?

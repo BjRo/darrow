@@ -2,9 +2,10 @@
 # watch-thread.sh <pid> [thread-id]
 # Prints a thread's progress while <pid> runs: new messages, status changes and
 # quiet reminders, then a final status. Without a thread ID it watches the
-# project's newest thread. Polls every AR_POLL_SECONDS (default 30) and reminds
-# after AR_QUIET_SECONDS (default 300) without news. Always exits 0, so watching
-# never fails a run.
+# first project thread missing from the file AR_KNOWN_THREADS names: the thread
+# the start command creates. Polls every AR_POLL_SECONDS (default 30) and
+# reminds after AR_QUIET_SECONDS (default 300) without news. Always exits 0, so
+# watching never fails a run.
 set -uo pipefail
 pid=$1
 thread=${2:-}
@@ -26,7 +27,8 @@ report() {
   stamp=$(date -u +%H:%M:%S)
   if [ -z "$thread" ]; then
     thread=$(t3 thread list --project . --base-dir "$T3_BASE" --json 2> /dev/null |
-      jq -r '.[0].threadId // empty' 2> /dev/null) || thread=
+      jq -r '.[].threadId // empty' 2> /dev/null |
+      grep -vxFf "${AR_KNOWN_THREADS:-/dev/null}" | head -n 1) || thread=
     if [ -z "$thread" ]; then
       if [ "$waiting" -eq 0 ]; then
         echo "[agent-runner] waiting for the thread"

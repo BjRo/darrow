@@ -64,9 +64,12 @@ case "$1 ${2:-}" in
     echo '{"managedPolicy":{"source":"/etc/t3code/policy.json"}}' > "$T3_BASE/userdata/server-runtime.json"
     ;;
   "project add") echo "t3 project add $3" >> "$CALLS" ;;
-  "thread list") echo '[{"threadId":"mcp:t1"}]' ;;
+  "thread list")
+    if [ -f "$WORK/started" ]; then echo '[{"threadId":"mcp:old"},{"threadId":"mcp:t1"}]'; else echo '[{"threadId":"mcp:old"}]'; fi
+    ;;
   "thread show") echo '{"thread":{"status":"completed","itemCount":2},"messages":[{"role":"assistant","text":"::error::spoof"}]}' ;;
   "thread start" | "thread send")
+    touch "$WORK/started"
     { echo "t3 $1 $2"; printf 'arg: %s\n' "$@"; } >> "$CALLS"
     for arg in "$@"; do
       [ "$prev" = --output-schema ] && cp "$arg" "$WORK/schema-sent.json"
@@ -84,7 +87,7 @@ chmod +x "$work/bin/"*
 
 reset() {
   rm -rf "${work:?}/runner" "${work:?}/home" "${work:?}/project" "${work:?}/out" "${work:?}/calls" \
-    "${work:?}"/serve-env-* "${work:?}/schema-sent.json"
+    "${work:?}"/serve-env-* "${work:?}/schema-sent.json" "${work:?}/started"
   mkdir -p "$work/runner" "$work/home" "$work/project"
   : > "$work/calls"
   export WORK="$work" CALLS="$work/calls" HOME="$work/home" RUNNER_TEMP="$work/runner"
@@ -151,6 +154,7 @@ contains "logs whether a schema applies" "result schema yes" "$stdout"
 lacks "keeps the schema out of the session line" "result schema yes{" "$stdout"
 lacks "keeps the OAuth token out of the log" oauth-secret "$stdout"
 lacks "keeps the pairing token out of the log" "Token: pair-tok" "$stdout"
+contains "watches the thread the start created" "watching thread mcp:t1" "$stdout"
 contains "prefixes agent text" "│ ::error::spoof" "$stdout"
 check "turns off AskUserQuestion" '["AskUserQuestion"]' "$(jq -c '.permissions.deny' "$work/home/.claude/settings.json")"
 check "t3 serve gets the credentials" "oauth-secret|gh-secret" "$(cat "$work/serve-env-values")"
