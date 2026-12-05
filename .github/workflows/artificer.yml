@@ -364,52 +364,56 @@ jobs:
           fi
 
           thread=$(jq -r '.threadId // empty' "$ARTIFICER_DIR/start.json")
-          branch=$(git branch --show-current)
-          pr=$(gh pr view "$branch" --json url --jq .url) || pr=
-          if [ -z "$thread" ] || [ -z "$pr" ]; then
-            echo "the agent returned no result and no pull request was found for branch ${branch:-unknown}" > "$ARTIFICER_DIR/reason"
+          if [ -z "$thread" ]; then
+            echo "the agent returned no result and no thread ID" > "$ARTIFICER_DIR/reason"
             cat "$ARTIFICER_DIR/reason" >&2
             exit 1
           fi
-          sha=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
-
-          # Checks can take a moment to appear after the push. Wait for the
-          # required ones; when the repository requires none, wait for all.
-          scope=
-          for _ in $(seq 1 30); do
-            if gh pr checks "$pr" --required --json name > /dev/null 2>&1; then scope=--required; break; fi
-            if gh pr checks "$pr" --json name > /dev/null 2>&1; then scope=all; break; fi
-            sleep 10
-          done
-
-          minutes=60
-          subject=
-          case $scope in
-            --required) subject="Required CI on $sha" ;;
-            all) subject="CI on $sha (no check is required, so Artificer waited for all checks)"; scope= ;;
-          esac
-          if [ -z "$subject" ]; then
-            result="CI on $sha: no checks were reported within 5 minutes"
+          branch=$(git branch --show-current)
+          pr=$(gh pr view "$branch" --json url --jq .url) || pr=
+          if [ -z "$pr" ]; then
+            result="No pull request was found for branch ${branch:-unknown}"
           else
-            echo "Waiting up to $minutes minutes: $subject"
-            set +e
-            timeout "${minutes}m" gh pr checks "$pr" --watch --fail-fast $scope > /dev/null 2>&1
-            watch_exit=$?
-            set -e
-            gh pr checks "$pr" $scope || true
-            buckets=$(gh pr checks "$pr" $scope --json bucket --jq '[.[].bucket] | unique | join(" ")') || buckets=
-            case " $buckets " in
-              *" fail "* | *" cancel "*) outcome=failed ;;
-              *" pending "*)
-                if [ "$watch_exit" -eq 124 ]; then outcome="still running after $minutes minutes"
-                else outcome="still running, but gh pr checks stopped watching (exit $watch_exit)"; fi ;;
-              "  ") outcome="unknown, gh pr checks reported no outcome" ;;
-              *) outcome=passed ;;
-            esac
-            result="$subject: $outcome"
-          fi
-          echo "$result"
+            sha=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
 
+            # Checks can take a moment to appear after the push. Wait for the
+            # required ones; when the repository requires none, wait for all.
+            scope=
+            for _ in $(seq 1 30); do
+              if gh pr checks "$pr" --required --json name > /dev/null 2>&1; then scope=--required; break; fi
+              if gh pr checks "$pr" --json name > /dev/null 2>&1; then scope=all; break; fi
+              sleep 10
+            done
+
+            minutes=60
+            subject=
+            case $scope in
+              --required) subject="Required CI on $sha" ;;
+              all) subject="CI on $sha (no check is required, so Artificer waited for all checks)"; scope= ;;
+            esac
+            if [ -z "$subject" ]; then
+              result="CI on $sha: no checks were reported within 5 minutes"
+            else
+              echo "Waiting up to $minutes minutes: $subject"
+              set +e
+              timeout "${minutes}m" gh pr checks "$pr" --watch --fail-fast $scope > /dev/null 2>&1
+              watch_exit=$?
+              set -e
+              gh pr checks "$pr" $scope || true
+              buckets=$(gh pr checks "$pr" $scope --json bucket --jq '[.[].bucket] | unique | join(" ")') || buckets=
+              case " $buckets " in
+                *" fail "* | *" cancel "*) outcome=failed ;;
+                *" pending "*)
+                  if [ "$watch_exit" -eq 124 ]; then outcome="still running after $minutes minutes"
+                  else outcome="still running, but gh pr checks stopped watching (exit $watch_exit)"; fi ;;
+                "  ") outcome="unknown, gh pr checks reported no outcome" ;;
+                *) outcome=passed ;;
+              esac
+              result="$subject: $outcome"
+            fi
+            echo "$result"
+
+          fi
           set +e
           t3 thread send "$thread" "$result. Submit the final result." --base-dir "$T3_BASE" \
             --wait --json --output-schema "$ARTIFICER_DIR/schema.json" > "$ARTIFICER_DIR/follow-up.json" &
@@ -495,6 +499,8 @@ jobs:
             reason="the agent run exited ${exit_code:-without a code}"
           elif [ -z "$output" ]; then
             reason="the agent returned no result"
+          elif [ "$status" = blocked ] && [ -z "$pr_url" ]; then
+            reason="agent error: blocked result requires a pull request"
           elif [ "$status" != delivered ]; then
             reason="the agent reported $status${blocker:+: $blocker}"
           elif [ -z "$pr_url" ]; then
@@ -510,6 +516,9 @@ jobs:
           # artificer:ready again, they reconcile any pull request named here.
           body="Artificer failed: $reason."
           [ -n "$pr_url" ] && body="$body Pull request: $pr_url."
+          if [ "$status" = blocked ] && [ -n "$pr_url" ] && [ "$exit_code" = 0 ] && [ "$JOB_STATUS" = success ] && [ ! -s "$dir/reason" ]; then
+            body="Artificer blocked: ${blocker:-verification did not clear}. Draft pull request: $pr_url."
+          fi
           gh issue comment "$ISSUE_URL" --body "$body Run: $RUN_URL"
           gh issue edit "$ISSUE_URL" --remove-label artificer:claimed || echo "::warning::Could not remove artificer:claimed"
           exit 1

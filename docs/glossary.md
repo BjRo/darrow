@@ -20,6 +20,11 @@ contract.
 | Ablation      | A matched comparison that changes skill presence while holding other conditions fixed; see [skill evaluation](eval-development.md).                                                                                                                 |
 | Read-only     | The guide may inspect source files and explain them but cannot execute diagnostics, mutate state, or launch work; see [repository guide](../.agents/skills/darrow-guide/SKILL.md).                                                                  |
 
+A **blocked delivery** is a delivery that stopped after implementation without
+clearing verification. It publishes its candidate as a draft pull request whose
+description lists the blockers, and does not count as delivered. See
+[blocked publication](decisions/ADR-0020-publish-blocked-deliveries-as-draft-pull-requests-when-the-caller-grants-it.md).
+
 A **curated bundle** is a pinned selection of upstream skills with recorded Darrow
 adaptations. Matt Pocock and pstack are independently installable MIT bundles;
 their installer pin is distinct from the source-content revision. See
