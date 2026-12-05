@@ -240,7 +240,7 @@ start() {
     start_server "$t3_version" "$cli_version" "$project_dir"
     echo "$setup" > "$AR_DIR/server-setup"
   fi
-  log "session: model ${AR_MODEL:-provider default}, deadline $deadline_minutes min, up to $max_follow_ups follow-ups, result schema ${AR_RESULT_SCHEMA:+yes}${AR_RESULT_SCHEMA:-no}"
+  log "session: model ${AR_MODEL:-provider default}, deadline $deadline_minutes min, up to $max_follow_ups follow-ups, result schema $(if [ -n "${AR_RESULT_SCHEMA:-}" ]; then echo yes; else echo no; fi)"
 
   deadline=$(($(date +%s) + deadline_minutes * 60))
   cd "$project_dir" || finish failed "working-directory does not exist"
@@ -248,7 +248,7 @@ start() {
   run_t3 "$deadline" thread start . "$AR_PROMPT" --provider "$provider" \
     ${AR_MODEL:+--model "$AR_MODEL"} || code=$?
   [ -n "$session" ] || session=$(jq -r '.threadId // empty' "$call_dir/t3.json" 2> /dev/null)
-  case $session in *[!A-Za-z0-9_-]*) finish failed "t3 returned an unexpected thread ID" ;; esac
+  case $session in *[!A-Za-z0-9_:-]*) finish failed "t3 returned an unexpected thread ID" ;; esac
   if [ -n "$session" ]; then
     mkdir -p "$AR_DIR/sessions/$session"
     printf '%s\n' "deadline=$deadline" "max=$max_follow_ups" "sent=0" "dir=$project_dir" \
@@ -259,7 +259,7 @@ start() {
 
 follow_up() {
   local name var value unexpected='' limits deadline max sent dir
-  case $session in *[!A-Za-z0-9_-]*) finish failed "session-id is not a T3 thread ID" ;; esac
+  case $session in *[!A-Za-z0-9_:-]*) finish failed "session-id is not a T3 thread ID" ;; esac
   for name in PROVIDER MODEL MARKETPLACES PLUGINS CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY \
     GITHUB_TOKEN T3_VERSION PROVIDER_CLI_VERSION ALLOW_QUESTIONS DEADLINE_MINUTES MAX_FOLLOW_UPS \
     WORKING_DIRECTORY; do

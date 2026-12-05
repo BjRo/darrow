@@ -64,7 +64,7 @@ case "$1 ${2:-}" in
     echo '{"managedPolicy":{"source":"/etc/t3code/policy.json"}}' > "$T3_BASE/userdata/server-runtime.json"
     ;;
   "project add") echo "t3 project add $3" >> "$CALLS" ;;
-  "thread list") echo '[{"threadId":"t1"}]' ;;
+  "thread list") echo '[{"threadId":"mcp:t1"}]' ;;
   "thread show") echo '{"thread":{"status":"completed","itemCount":2},"messages":[{"role":"assistant","text":"::error::spoof"}]}' ;;
   "thread start" | "thread send")
     { echo "t3 $1 $2"; printf 'arg: %s\n' "$@"; } >> "$CALLS"
@@ -97,7 +97,7 @@ reset() {
   done
   export AR_PROMPT="/darrow-docs:scan Check docs/ against the code.
 Scope: README.md" AR_CLAUDE_CODE_OAUTH_TOKEN=oauth-secret AR_GITHUB_TOKEN=gh-secret
-  export STUB_T3_EXIT=0 STUB_T3_JSON='{"threadId":"t1","status":"completed","reply":"Done.","error":null,"output":{"status":"ok"}}'
+  export STUB_T3_EXIT=0 STUB_T3_JSON='{"threadId":"mcp:t1","status":"completed","reply":"Done.","error":null,"output":{"status":"ok"}}'
 }
 
 # Runs one call as the action's run step does, with fresh outputs.
@@ -125,7 +125,7 @@ export AR_MODEL=claude-opus-5-5 AR_PLUGINS="darrow-git@darrow" AR_MARKETPLACES=.
 call
 check "script exits 0" 0 "$(cat "$work/exit")"
 check "state" result "$(output state)"
-check "session" t1 "$(output session-id)"
+check "session" mcp:t1 "$(output session-id)"
 check "result" '{"status":"ok"}' "$(output result)"
 check "response" Done. "$(output response)"
 check "no failure" "" "$(output failure)"
@@ -147,6 +147,8 @@ contains "bounds the call by the deadline" "timeout " "$calls"
 stdout=$(cat "$work/stdout")
 contains "logs effective versions" "versions: t3 v0.1.13; claudeAgent CLI 2.1.335 (Claude Code)" "$stdout"
 contains "logs non-secret setup" "setup: provider=claudeAgent t3-version=0.1.13" "$stdout"
+contains "logs whether a schema applies" "result schema yes" "$stdout"
+lacks "keeps the schema out of the session line" "result schema yes{" "$stdout"
 lacks "keeps the OAuth token out of the log" oauth-secret "$stdout"
 lacks "keeps the pairing token out of the log" "Token: pair-tok" "$stdout"
 contains "prefixes agent text" "│ ::error::spoof" "$stdout"
@@ -159,15 +161,15 @@ contains "records the pairing token for the scan" pair-tok "$secrets"
 contains "records checkout's Base64 token form" "$(printf 'x-access-token:gh-secret' | base64)" "$secrets"
 
 echo "follow-ups reach the same session within their limit"
-export AR_SESSION_ID=t1 AR_PROMPT="CI on abc123: failed. Fix it and submit the final result."
+export AR_SESSION_ID=mcp:t1 AR_PROMPT="CI on abc123: failed. Fix it and submit the final result."
 unset AR_MODEL AR_PLUGINS AR_MARKETPLACES AR_CLAUDE_CODE_OAUTH_TOKEN AR_GITHUB_TOKEN
 call
 check "follow-up state" result "$(output state)"
-check "follow-up session" t1 "$(output session-id)"
+check "follow-up session" mcp:t1 "$(output session-id)"
 contains "sends to the session" "t3 thread send
 arg: thread
 arg: send
-arg: t1
+arg: mcp:t1
 arg: CI on abc123: failed. Fix it and submit the final result." "$(cat "$work/calls")"
 check "starts the server once" 1 "$(grep -c '^t3 serve' "$work/calls")"
 call
@@ -180,12 +182,12 @@ contains "names the limit" "reached its limit of 3 follow-ups" "$(output failure
 echo "follow-ups reject start-only inputs and unknown sessions"
 reset
 call
-export AR_SESSION_ID=t1 AR_MODEL=claude-sonnet-5-5 AR_CLAUDE_CODE_OAUTH_TOKEN=x AR_GITHUB_TOKEN=
+export AR_SESSION_ID=mcp:t1 AR_MODEL=claude-sonnet-5-5 AR_CLAUDE_CODE_OAUTH_TOKEN=x AR_GITHUB_TOKEN=
 call
 check "start-only inputs refused" failed "$(output state)"
 contains "names them" "remove: model claude-code-oauth-token" "$(output failure)"
 unset AR_MODEL AR_CLAUDE_CODE_OAUTH_TOKEN
-export AR_SESSION_ID=t9
+export AR_SESSION_ID=mcp:t9
 call
 contains "unknown session refused" "cannot continue sessions across jobs" "$(output failure)"
 export AR_SESSION_ID='../x'
@@ -194,7 +196,7 @@ contains "malformed session refused" "not a T3 thread ID" "$(output failure)"
 
 echo "a turn without a result is not a failure"
 reset
-export STUB_T3_JSON='{"threadId":"t1","status":"completed","reply":"I pushed the fix.","error":null}'
+export STUB_T3_JSON='{"threadId":"mcp:t1","status":"completed","reply":"I pushed the fix.","error":null}'
 call
 check "state" no-result "$(output state)"
 check "no result" "" "$(output result)"
@@ -203,11 +205,11 @@ check "reply kept" "I pushed the fix." "$(output response)"
 
 echo "a failed agent run is an execution failure"
 reset
-export STUB_T3_EXIT=1 STUB_T3_JSON='{"threadId":"t1","status":"failed","reply":null,"error":"model not found"}'
+export STUB_T3_EXIT=1 STUB_T3_JSON='{"threadId":"mcp:t1","status":"failed","reply":null,"error":"model not found"}'
 call
 check "state" failed "$(output state)"
 contains "failure" "the agent run ended failed: model not found" "$(output failure)"
-check "session kept for diagnostics" t1 "$(output session-id)"
+check "session kept for diagnostics" mcp:t1 "$(output session-id)"
 
 echo "a schema T3 refuses fails the call"
 reset
@@ -232,12 +234,12 @@ cat > "$work/home/.claude/projects/p/s.jsonl" << 'EOF'
 {"type":"user","message":{"content":"go"}}
 {"type":"assistant","message":{"content":[{"type":"tool_use","name":"AskUserQuestion","input":{"questions":[{"question":"Which branch should I target?","options":[{"label":"main"},{"label":"release"}]}]}}]}}
 EOF
-export STUB_T3_EXIT=2 STUB_T3_JSON='{"threadId":"t1","runId":"r1","status":"waiting","reply":null,"error":null}'
+export STUB_T3_EXIT=2 STUB_T3_JSON='{"threadId":"mcp:t1","runId":"r1","status":"waiting","reply":null,"error":null}'
 call
 check "state" waiting "$(output state)"
 check "pending question" "Which branch should I target? Options: main; release." "$(output pending-question)"
 contains "failure" "waiting for an answer" "$(output failure)"
-export AR_SESSION_ID=t1 AR_PROMPT="main" STUB_T3_EXIT=0
+export AR_SESSION_ID=mcp:t1 AR_PROMPT="main" STUB_T3_EXIT=0
 unset AR_CLAUDE_CODE_OAUTH_TOKEN AR_GITHUB_TOKEN
 call
 check "follow-up to a waiting session refused" failed "$(output state)"
