@@ -2,16 +2,18 @@
 # shellcheck disable=SC2016 # the assertions match literal $ and ${{ text in the workflow
 # Tests for BjRo/darrow's installed Artificer workflow.
 #
-# Validates .github/workflows/artificer.yml with actionlint, checks how it calls
-# the Agent runner and wires its CI rounds, and runs its own step scripts (the
-# limits check, the CI wait, the last-turn lookup and the report) against
-# stubbed gh, git, timeout and sleep. Requires Bash, jq and actionlint (set
-# ACTIONLINT to its path when it is not on PATH). Run from any directory:
+# Validates .github/workflows/artificer.yml with actionlint, compares it with
+# the setup-artificer template, checks how it calls the Agent runner and wires
+# its CI rounds, and runs its own step scripts (the limits check, the CI wait,
+# the last-turn lookup and the report) against stubbed gh, git, timeout and
+# sleep. Requires Bash, jq and actionlint 1.7.11 or later (set ACTIONLINT to its
+# path when it is not on PATH). Run from any directory:
 #
 #   bash .github/tests/artificer.test.sh
 set -uo pipefail
 
 workflow=$(cd "$(dirname "$0")/.." && pwd -P)/workflows/artificer.yml
+template=$(cd "$(dirname "$0")/../.." && pwd -P)/plugins/automation/darrow-automations-github/skills/setup-artificer/assets/artificer.yml
 actionlint=${ACTIONLINT:-actionlint}
 work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
@@ -135,6 +137,21 @@ if command -v "$actionlint" > /dev/null 2>&1; then
   if lint=$("$actionlint" "$workflow" 2>&1); then pass "actionlint reports no errors"; else fail "actionlint: $lint"; fi
 else
   fail "actionlint not found; install it or set ACTIONLINT"
+fi
+
+echo "template"
+# The setup-artificer template is this workflow apart from the values
+# setup-artificer writes and the toolchain block.
+installation_neutral() {
+  sed -e '/^      # >>> artificer toolchain >>>$/,/^      # <<< artificer toolchain <<<$/d' \
+    -e '/^      ARTIFICER_RECIPE: /d' -e '/^      ARTIFICER_MARKETPLACES: /d' \
+    -e '/^      ARTIFICER_TRANSCRIPT_DAYS: /d' \
+    -e '/^      ARTIFICER_PLUGINS: >-$/,/^      [^ ]/{/^        /d;}' "$1"
+}
+if diff=$(diff <(installation_neutral "$template") <(installation_neutral "$workflow")); then
+  pass "the workflow matches the setup-artificer template"
+else
+  fail "the workflow matches the setup-artificer template: $diff"
 fi
 
 echo "trigger, claim and tokens"

@@ -7,7 +7,10 @@ description: Install Artificer in a GitHub repository, so that an issue labelled
 
 Artificer is a GitHub Actions workflow. When someone applies `artificer:ready`
 to an issue, it runs a recipe such as `/darrow-ticket-to-pr:ticket-to-pr` on
-that issue through T3 Code and reports the pull request on the issue.
+that issue and reports the pull request on the issue. The workflow calls the
+Darrow Agent runner, a GitHub Action at
+`BjRo/darrow/actions/agent-runner@runner-v0.1` that runs the agent session in
+T3 Code.
 
 This skill prepares one target repository: the Git checkout you are in. It
 writes `.github/workflows/artificer.yml`, creates two labels and guides the
@@ -33,8 +36,9 @@ Run `git rev-parse --show-toplevel` and
 - `viewerPermission` other than `ADMIN`: tell the maintainer that creating
   labels needs write access and listing secrets needs admin access, then
   continue.
-- `.github/workflows/artificer.yml` exists: show its `ARTIFICER_*` values and
-  its toolchain block. Ask whether to replace it. Replacing renders the bundled
+- `.github/workflows/artificer.yml` exists: show its `ARTIFICER_*` values,
+  its toolchain block and the `uses:` reference of its Agent runner steps, if
+  any. Ask whether to replace it. Replacing renders the bundled
   template again, which drops edits outside those values and that block. The
   toolchain block survives when you keep it in steps 4 and 5. Use
   the existing values as the defaults below.
@@ -134,7 +138,14 @@ exit code 2; correct the value with the maintainer and run it again.
 If `actionlint` is installed, run it on the written file and fix toolchain
 steps it rejects.
 
-**Complete when:** the script printed `wrote:` and the absolute workflow path.
+The script always writes the template's Agent runner reference. When it
+replaced a different one, such as an exact tag or a commit SHA, it prints a
+`notice:` line naming the old reference. Relay that line. To pin the old
+reference again, the maintainer edits the `uses:` lines of the Agent runner
+steps before committing.
+
+**Complete when:** the script printed `wrote:` and the absolute workflow path,
+and you relayed every `notice:` line.
 
 ## 6. Create the labels
 
@@ -199,7 +210,11 @@ the maintainer has both procedures.
 Report:
 
 - the absolute workflow path, with the recipe, marketplaces, plugins and
-  toolchain steps it contains;
+  toolchain steps it contains, and its Agent runner reference;
+- the optional repository variables that set the limits, with their defaults:
+  `ARTIFICER_TIMEOUT_MINUTES` (240), `ARTIFICER_DEADLINE_MINUTES` (220),
+  `ARTIFICER_MAX_FOLLOW_UPS` (3) and `ARTIFICER_CI_WAIT_MINUTES` (60). They
+  need no change to the workflow;
 - each label as existing or created;
 - each secret as present, missing or unknown, and any `ANTHROPIC_API_KEY`
   warning;
