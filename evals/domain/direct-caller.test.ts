@@ -444,8 +444,8 @@ test("direct caller rejects forwarded overrides and unsupported legacy policies"
     expect(run.stderr).toContain(args[0]!);
   }
   for (const args of [
-    ["--judge-harness", "claude"],
-    ["--semantic-check-harness", "claude"],
+    ["--judge-harness", "gemini"],
+    ["--semantic-check-harness", "gemini"],
     ["--case-routes", '{"direct-alpha":{"model":"missing-effort"}}'],
   ]) {
     const run = await invoke(root, [...base, ...args]);
@@ -919,6 +919,61 @@ test("direct caller preserves per-case candidate routes and independent graders"
       expect(cell.result.task.verdict).toBe("not_assessed");
     }
   }
+}, 30_000);
+
+// Sevro rejects Codex options on a run without a Codex route, so success shows
+// the caller dropped the forwarded ones and added none of its own.
+test("direct caller grades with Claude without Codex options", async () => {
+  const { root, binary, credential, output } = await fixture();
+  const run = await invoke(root, [
+    "--project-root",
+    ".",
+    "--results-root",
+    output,
+    "--harness",
+    "claude",
+    "--owner-evaluation",
+    "passive",
+    "--case",
+    "direct-alpha",
+    "--semantic-check-harness",
+    "claude",
+    "--judge-harness",
+    "claude",
+    "--trials",
+    "1",
+    "--threshold",
+    "1",
+    "--dry",
+    "--",
+    ...nativeArgs(binary, credential),
+  ]);
+  expect(run.code, run.stderr + run.stdout).toBe(0);
+  const manifest = JSON.parse(run.stdout);
+  expect(manifest.caseIds).toEqual(["direct-alpha"]);
+  const evidence = JSON.parse(
+    await readFile(manifest.runs[0].result.evidencePath, "utf8"),
+  );
+  expect(evidence.routes).toEqual([
+    {
+      role: "candidate",
+      host: "sevro.host.claude",
+      model: "claude-sonnet-5-5",
+      effort: "medium",
+    },
+    {
+      role: "semantic",
+      host: "sevro.host.claude",
+      model: "claude-sonnet-5-5",
+      effort: "low",
+    },
+    {
+      role: "advisory",
+      host: "sevro.host.claude",
+      model: "claude-sonnet-5-5",
+      effort: "low",
+    },
+  ]);
 }, 30_000);
 
 test.skipIf(!supportsNativeSandbox)(

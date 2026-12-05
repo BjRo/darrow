@@ -3,7 +3,11 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { callerHostOptions } from "./caller-host-options";
-import { CODEX_EVAL_ROLE_DEFAULTS } from "./model-defaults";
+import {
+  CODEX_EVAL_ROLE_DEFAULTS,
+  defaultEvalRoute,
+  type EvalModelRole,
+} from "./model-defaults";
 import { runSelection, type SelectionRun } from "./selection";
 import { activationGate, type ActivationExpectation } from "./activation";
 import { preflightCaseDetails } from "./index";
@@ -38,23 +42,11 @@ const directOptions = {
   },
   "case-routes": { type: "string" },
   "semantic-check-harness": { type: "string", default: "codex" },
-  "semantic-check-model": {
-    type: "string",
-    default: CODEX_EVAL_ROLE_DEFAULTS.semanticOutputGrader.model,
-  },
-  "semantic-check-effort": {
-    type: "string",
-    default: CODEX_EVAL_ROLE_DEFAULTS.semanticOutputGrader.effort,
-  },
+  "semantic-check-model": { type: "string" },
+  "semantic-check-effort": { type: "string" },
   "judge-harness": { type: "string" },
-  "judge-model": {
-    type: "string",
-    default: CODEX_EVAL_ROLE_DEFAULTS.qualityJudge.model,
-  },
-  "judge-effort": {
-    type: "string",
-    default: CODEX_EVAL_ROLE_DEFAULTS.qualityJudge.effort,
-  },
+  "judge-model": { type: "string" },
+  "judge-effort": { type: "string" },
   case: { type: "string", multiple: true },
   "case-id": { type: "string", multiple: true },
   trials: { type: "string", default: "5" },
@@ -80,6 +72,8 @@ function parseOptions(argv: string[]) {
 
 type Values = ReturnType<typeof parseOptions>["values"];
 
+const CLAUDE_DEFAULT_MODEL = "claude-sonnet-5-5";
+
 function candidateHost(host: string | undefined) {
   if (host !== "codex" && host !== "claude")
     throw new Error("--harness must be codex or claude");
@@ -99,13 +93,48 @@ function validateLimits(values: Values) {
     throw new Error("--owner-evaluation must be passive or enforced");
 }
 
-function validateGraders(values: Values) {
-  if (
-    values["semantic-check-harness"] !== "codex" ||
-    (values["judge-harness"] !== undefined &&
-      values["judge-harness"] !== "codex")
-  )
-    throw new Error("Sevro direct caller graders currently require Codex");
+/** A grader's host, model and effort; unset model and effort follow its host. */
+function graderRoute(
+  host: string,
+  role: EvalModelRole,
+  model: string | undefined,
+  effort: string | undefined,
+) {
+  const defaults = defaultEvalRoute(
+    { name: host, defaultModel: CLAUDE_DEFAULT_MODEL },
+    role,
+  );
+  return {
+    host,
+    model: model ?? defaults.model,
+    effort: effort ?? defaults.effort,
+  };
+}
+
+function graderRoutes(values: Values) {
+  for (const name of ["semantic-check-harness", "judge-harness"] as const) {
+    const host = values[name];
+    if (host !== undefined && host !== "codex" && host !== "claude")
+      throw new Error(`--${name} must be codex or claude`);
+  }
+  const judge = values["judge-harness"];
+  return {
+    semantic: graderRoute(
+      values["semantic-check-harness"]!,
+      "semanticOutputGrader",
+      values["semantic-check-model"],
+      values["semantic-check-effort"],
+    ),
+    advisory:
+      judge === undefined
+        ? undefined
+        : graderRoute(
+            judge,
+            "qualityJudge",
+            values["judge-model"],
+            values["judge-effort"],
+          ),
+  };
 }
 
 function reviewMinutes(value: string | undefined) {
@@ -130,7 +159,7 @@ function requestOptions(argv: string[]) {
       "--codex-entrypoint requires --harness codex and exec or app-server",
     );
   validateLimits(values);
-  validateGraders(values);
+  const graders = graderRoutes(values);
   const caseRoutes =
     values["case-routes"] === undefined
       ? undefined
@@ -147,6 +176,7 @@ function requestOptions(argv: string[]) {
     values,
     forwarded,
     host,
+    graders,
     caseRoutes,
     projectRoot,
     resultsRoot,
@@ -189,7 +219,7 @@ function ownArguments(request: Request) {
 }
 
 function routeArguments(request: Request) {
-  const { values, host } = request;
+  const { values, host, graders } = request;
   return [
     "--host",
     host,
@@ -200,23 +230,23 @@ function routeArguments(request: Request) {
     values.model ??
       (host === "codex"
         ? CODEX_EVAL_ROLE_DEFAULTS.candidate.model
-        : "claude-sonnet-5-5"),
+        : CLAUDE_DEFAULT_MODEL),
     "--effort",
     values.effort!,
     "--semantic-host",
-    "codex",
+    graders.semantic.host,
     "--semantic-model",
-    values["semantic-check-model"]!,
+    graders.semantic.model,
     "--semantic-effort",
-    values["semantic-check-effort"]!,
-    ...(values["judge-harness"]
+    graders.semantic.effort,
+    ...(graders.advisory
       ? [
           "--advisory-host",
-          "codex",
+          graders.advisory.host,
           "--advisory-model",
-          values["judge-model"]!,
+          graders.advisory.model,
           "--advisory-effort",
-          values["judge-effort"]!,
+          graders.advisory.effort,
         ]
       : []),
     "--condition",
@@ -236,7 +266,14 @@ async function nativeArguments(request: Request) {
     request.forwarded,
     request.host,
     ["--config-root", "--run-state-root", "--jobs"],
-    { label: "Direct caller", projectRoot: request.projectRoot },
+    {
+      label: "Direct caller",
+      projectRoot: request.projectRoot,
+      graderHosts: [
+        request.graders.semantic.host,
+        ...(request.graders.advisory ? [request.graders.advisory.host] : []),
+      ],
+    },
   );
   for (const name of ["config-root", "run-state-root"] as const)
     if (request.values[name] !== undefined)

@@ -483,6 +483,9 @@ explicit-invocation evidence.
 Current role defaults live in `evals/sevro-extension/model-defaults.ts`.
 Keep candidate, semantic-grader, and advisory-grader routes independent;
 retain each role's resolved model and effort in comparison evidence.
+Semantic grading defaults to Codex. Where no Codex login exists, such as an
+Artificer run, pass `--semantic-check-harness claude`; a run whose routes are
+all Claude needs no Codex.
 
 Use `--no-color`, `--no-emoji`, or `--no-progress` to disable terminal features
 independently. `NO_COLOR` also disables color; redirected output stays stable

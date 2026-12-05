@@ -5,7 +5,7 @@ Darrow translates its cases and grades repository policy through
 built-in graders and retained results. This is repository development tooling;
 marketplace plugins have no Sevro, Bun or TypeScript runtime dependency.
 
-Normal callers use the exact `@bjoernrochel/sevro@1.2.3` pin in [package.json](../../package.json).
+Normal callers use the exact `@bjoernrochel/sevro@1.3.0` pin in [package.json](../../package.json).
 Install it with `bun install --frozen-lockfile`. The installed command is `sevro`.
 It requires Node.js 24.13.0 or newer on `PATH`; Darrow tooling uses Bun 1.3.13.
 See [development and release](migration.md), [test ownership](../README.md),
@@ -25,8 +25,19 @@ bun eval --harness codex --owner-evaluation passive \
 Use `--dry` for preparation without a model turn. Dry results stay unassessed.
 Candidate model/effort, semantic grading and optional advisory grading have
 independent routes. Direct evaluation enables advisory grading only when
-`--judge-harness` is supplied. Defaults live in [model-defaults.ts](model-defaults.ts);
-the guide has its own semantic route.
+`--judge-harness` is supplied. `--semantic-check-harness` defaults to `codex`;
+either grader harness can be `codex` or `claude`, and an unset grader model and
+effort follow that harness's defaults in [model-defaults.ts](model-defaults.ts).
+A run with only Claude routes needs no Codex binary or login; forwarded Codex
+options are dropped. The guide has its own semantic route.
+
+On a host without Codex, such as a GitHub Actions runner, grade with Claude:
+
+```sh
+bun eval --harness claude --semantic-check-harness claude \
+  --owner-evaluation passive --skill setup-artificer \
+  --trials 1 --jobs 1 --threshold 1
+```
 
 Darrow options precede `--`; additional native host options follow it. Forwarded
 options cannot replace caller-owned identity, roots, routes, conditions or limits.
@@ -249,7 +260,7 @@ its identity between cells.
 Darrow translates `follow_up_prompt`; Sevro owns continuation on the original
 Claude session. The extension grades declared feedback boundaries from complete,
 bound observations. Missing or contradictory evidence remains unavailable.
-See Sevro's [extension protocol](https://github.com/BjRo/sevro/blob/v1.2.3/docs/extension-protocol-v1.md)
+See Sevro's [extension protocol](https://github.com/BjRo/sevro/blob/v1.3.0/docs/extension-protocol-v1.md)
 for the host capability contract.
 
 Repository-skill trials require the `.claude/skills/<name>` mirror and
@@ -364,7 +375,7 @@ prompt, fixture, host, routes, checks and instrumentation.
 Callers validate results against public schemas shipped by the pinned Sevro
 package. They bind the selected case, process exit and evidence path before
 applying Darrow policy. Public protocol, result and identity mechanics are
-documented in [Sevro](https://github.com/BjRo/sevro/tree/v1.2.3/docs).
+documented in [Sevro](https://github.com/BjRo/sevro/tree/v1.3.0/docs).
 
 ## Result reporting
 

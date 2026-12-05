@@ -50,17 +50,36 @@ function nativeOption(
   return { name, args: [token, value], next: index + 2 };
 }
 
+const codexOptions = new Set([
+  "--codex-bin",
+  "--codex-auth-file",
+  "--codex-timeout-ms",
+]);
+
+/** Hosts a run uses: its candidate and every grader route. */
+interface RouteHosts {
+  candidate: string;
+  all: Set<string>;
+}
+
+/** Keep each host's options only when one of the run's routes uses that host. */
+function routeOption(name: string, hosts: RouteHosts) {
+  if (name === "--claude-project-settings") return hosts.candidate === "claude";
+  if (claudeOptions.has(name)) return hosts.all.has("claude");
+  if (codexOptions.has(name)) return hosts.all.has("codex");
+  return true;
+}
+
 function nativeArguments(
   args: string[],
-  host: string,
+  hosts: RouteHosts,
   owned: string[],
   label: string,
 ) {
   const result: string[] = [];
   for (let index = 0; index < args.length;) {
     const option = nativeOption(args, index, owned, label);
-    if (host === "claude" || !claudeOptions.has(option.name))
-      result.push(...option.args);
+    if (routeOption(option.name, hosts)) result.push(...option.args);
     index = option.next;
   }
   return result;
@@ -72,30 +91,50 @@ function binary(name: string) {
   return path;
 }
 
-/** Bind native tooling defaults while keeping each caller's owned options separate. */
+type HostDefault = [string, () => string];
+
+/** Default binary and login options for each host a route uses. */
+function hostDefaults(hosts: Set<string>): HostDefault[] {
+  const codexHome = () => process.env.CODEX_HOME ?? join(homedir(), ".codex");
+  return [
+    ...(hosts.has("codex")
+      ? ([
+          ["--codex-bin", () => binary("codex")],
+          ["--codex-auth-file", () => join(codexHome(), "auth.json")],
+        ] as HostDefault[])
+      : []),
+    ...(hosts.has("claude")
+      ? ([["--claude-bin", () => binary("claude")]] as HostDefault[])
+      : []),
+  ];
+}
+
+/**
+ * Bind native tooling defaults while keeping each caller's owned options
+ * separate. Grader hosts default to Codex, the benchmark caller's route; a run
+ * with no Codex route needs no Codex binary or login.
+ */
 export function callerHostOptions(
   forwarded: string[],
   host: string,
   owned: string[] = [],
-  context: { label?: string; projectRoot?: string } = {},
+  context: {
+    label?: string;
+    projectRoot?: string;
+    graderHosts?: string[];
+  } = {},
 ) {
+  const hosts = {
+    candidate: host,
+    all: new Set([host, ...(context.graderHosts ?? ["codex"])]),
+  };
   const args = nativeArguments(
     forwarded,
-    host,
+    hosts,
     owned,
     context.label ?? "Benchmark",
   );
-  const defaults: Array<[string, () => string]> = [
-    ["--codex-bin", () => binary("codex")],
-    [
-      "--codex-auth-file",
-      () =>
-        join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json"),
-    ],
-    ...(host === "claude"
-      ? [["--claude-bin", () => binary("claude")] as [string, () => string]]
-      : []),
-  ];
+  const defaults = hostDefaults(hosts.all);
   for (const [name, value] of defaults)
     if (optionValue(args, name) === null) args.push(name, value());
   if (defaultProjectSettings(args, host, context.projectRoot))
