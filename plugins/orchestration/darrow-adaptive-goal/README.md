@@ -130,11 +130,16 @@ review alone cannot establish complete acceptance.
 
 The combined conclusion is clear, progress, no-progress or blocked. Missing,
 stale, contradictory or unavailable required evidence blocks dependent final
-commits, publication and completion. Provider outcomes remain separate and
+commits, publication and completion by default. An explicit caller grant permits
+blocked publication as described below. Provider outcomes remain separate and
 complete provider reports stay available. No new ledger or controller is added.
 
-The default maximum is **two implementation repair attempts total**, shared
-across providers and findings. Each combined repair refreshes checks and requests
+The default maximum is **two review-finding repair attempts total**, shared
+across providers and findings. Hook, lint, typecheck, format and test repairs are
+ordinary implementation work and use no budget. Repository Git hooks always run.
+Check and hook repair stops when the same failure repeats unchanged after repair
+or the agent cannot fix its cause. That stop reports `failed` with the failure
+output and performs no push or PR publication. Each combined repair refreshes checks and requests
 closed repair verification through Review's public workflow. The main thread
 retains original findings, dispositions, targets, prior results, attempted repairs
 and direct-regression lineage. Missing history cannot start a new full review.
@@ -150,10 +155,29 @@ further attempts require progress and remaining budget. Explicit finite override
 and stricter authority, invocation, time or token limits still apply.
 
 An assessment that is itself wrong goes back through that provider's public
-correction contract with the concrete error and all prior results. Correction neither spends nor resets implementation repair attempts.
+correction contract with the concrete error and all prior results. Correction neither spends nor resets review-finding repair attempts.
 
 Missing, stale, contradictory or inconclusive required evidence blocks completion
-and dependent publication. A passing review alone cannot cover unassessed criteria.
+and dependent publication by default. A passing review alone cannot cover unassessed criteria.
+
+### Blocked publication
+
+A caller can explicitly grant blocked publication. After implementation, a
+verification stop at `blocked`, `no-progress` or an exhausted review-finding
+repair budget then preserves the work as Conventional Commits, a non-force push
+and one draft PR. Stops before implementation publish nothing. Required checks
+and hooks must pass; their repeated or unfixable failure cannot use this grant.
+
+The description starts with `Blocked`. It lists each unresolved blocker or
+evidence gap, affected acceptance criteria, the review report location and
+reviewed commit SHA. A hook repair after review reruns the failed hook and
+checks affected by that repair without another review. The description retains
+the reviewed SHA and identifies the later repair.
+
+The result is `blocked` with non-null `prUrl` and a one-line `blocker`, returned
+immediately without waiting for CI. No separate evidence comment is published
+unless the ticket requires one. The work is preserved, not delivered; evidence
+gaps stay blocking. Ticket to PR always supplies this grant.
 
 ## Safety boundaries
 
@@ -297,6 +321,13 @@ Resolve non-ready findings before implementation. Report unavailable native goal
 route or capability boundaries concretely. Run the doctor for delegation-capacity
 problems and use its reported configuration source. Keep feedback with the same
 main-thread goal.
+
+Weaker Codex coordinators can replace a failed check/hook result with the native
+goal's `blocked` label during later continuations. This was observed with
+GPT-6 Luna/medium. Keep the failed disposition and original failure output;
+the native state grants no further repair or publication. Use the recommended
+GPT-6.1 Sol/medium coordinator for this workflow. Its selected evals do not
+establish reliability for weaker models.
 
 For discovery problems, use the
 [installation checks](https://github.com/BjRo/darrow/blob/main/docs/troubleshooting.md).

@@ -22,7 +22,8 @@ is optional.
    criteria are INCONCLUSIVE, not findings. Separate blockers/advisories.
 4. **Freshness.** Bind identities to current content; observe relationships across
    differing schemes/scopes. Unsupported relationships are gaps, not mismatches.
-   After edits, refresh invalidated checks and every selected assessment.
+   After edits, refresh invalidated checks and every selected assessment,
+   except for the blocked-publication hook repair below.
    Unavailable providers supplied no assessment.
 5. **Handoff.** Read full results/supplied absolute reports. Missing promised
    reports block handoff; never search/guess paths. Inline providers need no artifact.
@@ -39,8 +40,10 @@ These are verification conclusions; native goal transitions follow host controls
   is missing/unavailable.
 
 Advisories stay visible/nonblocking. Pass/zero exit alone proves no acceptance.
-Require `clear` before final commits/publication/completion. Bound intermediate
-worker commits retain their focused-check exception.
+Require `clear` before final commits, publication and completion by default.
+An explicit caller grant permits only the blocked publication described below;
+it never permits claiming delivery or completion. Bound intermediate worker
+commits retain their focused-check exception.
 
 ## Closed history
 
@@ -63,14 +66,16 @@ alone cannot replace facts.
 
 ## Repair budget
 
-Default: **2 implementation repair attempts total**, shared across findings/providers. Only explicit
-finite user/repository overrides change it. Provider allowances never extend it. Progress, "keep trying", singular repair
+Default: **2 review-finding repair attempts total**, shared across findings and
+providers. Count only repairs of review findings. Hook, lint, typecheck, format
+and test failure repairs are ordinary implementation work and use no budget.
+Only explicit finite user/repository overrides change the maximum. Provider allowances never extend it. Progress, "keep trying", singular repair
 requests/finding count cannot change it. Honor stricter invocation/time/token/authority
 limits. Unknown counts stop repairs. First matching row; decision before advice:
 
 1. **`blocked`.** Stop speculative repair.
    Refresh stale assessments on unchanged content before deciding further repair.
-   This uses no implementation repair attempt. Other gaps need authorized
+   This uses no review-finding repair attempt. Other gaps need authorized
    investigation/environment decision.
 2. **`clear`.** Stop repairing.
 3. **Maximum/other limit exhausted.** Stop repairs despite progress or provider
@@ -86,9 +91,51 @@ obtain closed follow-up before deciding again.
 **Correction.** Demonstrated invocation error/concrete new evidence permits one bounded
 same-provider correction. Compare actual command/path/diagnostic with contract; preserve
 prior results, obtain fresh superseding judgment. Never edit artifacts, repeat unchanged
-refusals or restart comprehensive review. Implementation count is unchanged; unverified
+refusals or restart comprehensive review. Review-finding repair count is unchanged; unverified
 causes remain gaps.
 
-Missing authority, blocked evidence, no progress/exhausted limits stops repair,
-completion/remaining publication. Report conclusion, criterion verdicts,
+Missing authority, blocked evidence, no progress or exhausted limits stops
+review-finding repair and completion. Publication remains stopped unless the
+caller granted the exception below. Report conclusion, criterion verdicts,
 findings and attempts used/maximum/source.
+
+## Check and hook repairs
+
+Repair an in-scope check or hook failure as ordinary implementation work, even
+when the review-finding repair budget is exhausted. Repository Git hooks always
+run; never bypass them with `--no-verify` or an equivalent setting. Rerun the
+failed check or hook and checks affected by its repair.
+
+Stop check and hook repair when the same failure repeats unchanged after a
+repair, or the agent cannot fix its cause, such as a missing tool or broken
+hook script. End as `failed`, report the failure output, and do not push or open
+a PR. A blocked-publication grant does not override this stop.
+
+## Blocked publication
+
+Use this exception only under an explicit caller grant and existing authority
+for the commit, non-force push and PR effects. Without the grant, require
+`clear` as before. Stops before implementation publish nothing.
+
+After implementation, a verification stop at `blocked`, `no-progress` or an
+exhausted review-finding repair budget publishes the candidate as one **draft**
+PR. Checks and hooks must pass. Preserve the verification conclusion, criterion
+verdicts, blockers and evidence gaps. Unavailable live observations remain
+blocking rather than becoming advisories.
+
+Create Conventional Commits under repository rules, push without force and
+open or reuse one draft PR through the bound publisher. The description starts
+with a `Blocked` section listing every unresolved blocker or evidence gap,
+the acceptance criteria it affects, the review report location and the commit
+SHA the review covered. Preserve any worktree content identity alongside that
+SHA. Never imply that unreviewed content was reviewed.
+
+If a hook repair changes the reviewed candidate, rerun the failed hook and
+checks affected by the repair without starting another review. The description
+still names the reviewed SHA and identifies the later hook repair.
+
+After publication, immediately return `status: blocked`, a non-null `prUrl` and
+a one-line `blocker` summary. Do not wait for CI. Publish no separate evidence
+comment unless the ticket requires one. The candidate is preserved, not
+accepted or delivered. Apply native goal controls without marking an unmet
+goal complete.

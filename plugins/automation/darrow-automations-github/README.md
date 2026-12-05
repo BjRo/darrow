@@ -94,11 +94,11 @@ apply labels. The workflow then:
    first saw it. It prints the initial prompt once and labels later user
    messages `▶ you:`. Status lines (`·`) show the status and item count when
    the status changes, after a quiet interval, and once at the end.
-4. If the agent ends its turn before CI finishes, waits for the pull request's
-   required checks, or for all its checks when the repository requires none. It
+4. If the agent returns no typed result, asks the same thread for its final
+   result. Without a PR it asks immediately. With a PR it first waits for required checks, or for all its checks when the repository requires none. It
    waits at most 60 minutes. It then tells the same session whether the checks
    passed, failed or are still running, and asks for its final result. The job
-   log follows this turn too.
+   log follows this turn too. A typed `blocked` result skips the CI wait.
 5. Lists the subagents the run started, in the job log and the run summary.
    When `ARTIFICER_TRANSCRIPT_DAYS` is above 0, it uploads the agent's full
    transcripts as a run artifact (see [Safety boundaries](#safety-boundaries)).
@@ -128,6 +128,15 @@ Setup makes no commit, push or pull request.
 After a delivered run, the issue has a comment with the pull request URL and
 keeps `artificer:claimed`. Commits and the pull request appear under the
 account that owns `ARTIFICER_GITHUB_TOKEN`. The pull request's push starts CI.
+
+A blocked delivery preserves implemented work as a draft PR. Its description
+starts with `Blocked` and lists unresolved blockers, affected acceptance criteria,
+the review report and reviewed SHA. The typed result has `status: blocked`, a
+non-null `prUrl` and a one-line `blocker`. It does not count as delivered or wait
+for CI. The job stays red, comments "Artificer blocked" with the blocker and draft
+URL, and removes `artificer:claimed`. A `blocked` result without a PR URL is an
+agent error. Before implementation, `launch_required` reports `failed`; a
+readiness question keeps exit 2.
 
 After a failed run, the issue has a comment with the reason, the run link and
 any pull request the run opened. The workflow removes `artificer:claimed`, so
@@ -202,10 +211,16 @@ the issue has neither Artificer label.
 - **"the agent is waiting for an answer (exit 2)".** The recipe found an open
   question, often a readiness gap. Answer it in the issue, then apply the label
   again.
-- **"no pull request was found for branch …".** The agent returned no result,
-  and the checkout's current branch has no pull request. A run that delivered
-  from another worktree also shows this. Check the run log and the
-  repository's branches.
+- **"No pull request was found for branch …".** The first turn returned no
+  result and the checkout branch has no PR. The workflow asks the same thread
+  for its result immediately. Inspect that follow-up and the repository branches,
+  especially when the agent used another worktree.
+- **"Artificer blocked".** Read the draft PR's `Blocked` section for the
+  acceptance gap, review report and reviewed SHA. Close or finish the draft
+  before applying `artificer:ready` again.
+- **"agent error: blocked result requires a pull request".** The agent returned
+  an invalid result. Inspect the same-thread follow-up and reconcile any branch
+  before retrying. Stops before implementation must report `failed`.
 - **"T3 started without the managed policy", or the agent step fails before
   the recipe starts.** T3 exits with code 77 when it rejects
   `/etc/t3code/policy.json`, and the step fails about a minute later because

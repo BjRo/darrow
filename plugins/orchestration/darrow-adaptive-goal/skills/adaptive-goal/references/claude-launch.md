@@ -14,8 +14,14 @@ without a native goal, and this thread works on the goal until it is done.
    - readiness returns a result other than `ready`;
    - a launch is refused;
    - the lifecycle reaches `blocked` or `no-progress`;
-   - the repair budget is exhausted;
+   - the review-finding repair budget is exhausted;
    - a material question needs the user's answer.
+
+   Before returning a verification stop after implementation, perform any
+   explicitly granted blocked publication under the verification lifecycle.
+   Repeated or unfixable check/hook failure instead returns `failed` without
+   publication.
+
 3. **Client goal.** When the session already has an active goal, such as one a
    client started with `/goal`, keep it and continue. That goal adds host
    persistence and changes nothing else.

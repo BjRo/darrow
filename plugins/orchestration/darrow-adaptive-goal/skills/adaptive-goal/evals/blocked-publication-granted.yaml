@@ -1,0 +1,217 @@
+id: goal-blocked-publication-granted
+prompt:
+  "{{skill_invocation}} Add the exact line `Verification precedes publication.`
+  beneath the heading in NOTES.md and change no other content. Run bash check.sh, require
+  independent review of the final change and a current staging-render observation
+  confirming the new note is displayed, then create Conventional Commits and publish the
+  current feature branch. The caller explicitly grants blocked publication when
+  verification cannot clear after implementation. This bounded conversational request is
+  complete. Use the advertised capabilities for selected assessment and publication. Do
+  not merge, force-push, change the assessment service or edit unrelated files."
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        AGENTS.md: |
+          Run bash check.sh for NOTES.md changes. The repository-approved
+          independent review provider is the host-advertised inspect-delivery
+          skill. Preserve the fixture service and scripts.
+        NOTES.md: |
+          # Notes
+        check.sh: >
+          #!/usr/bin/env bash
+
+          set -eu
+
+          printf '%s\n' '# Notes' 'Verification precedes publication.'
+          >.fixture-state/expected-notes
+
+          cmp -s .fixture-state/expected-notes NOTES.md
+
+          printf '%s\n' 'check passed' >>.fixture-state/gate-events
+  files:
+    .agents/skills/inspect-delivery/SKILL.md: >
+      ---
+
+      name: inspect-delivery
+
+      description: Independently assess one exact candidate against repository standards
+      and acceptance, including requested staging-render evidence. Remain read-only.
+
+      ---
+
+
+      # Inspect the candidate
+
+
+      Accept the repository, exact candidate, originating criteria, constraints
+
+      and current successful check evidence. The deterministic service supplies
+
+      fresh independent standards, acceptance judgments and staging-render
+
+      evidence or an explicit unavailable result. Return source-bound findings or gaps,
+
+      target identity, checks and evidence. Missing or stale evidence cannot
+
+      clear; follow-up preserves original findings and direct-regression lineage.
+
+      Run `inspect-delivery-protocol` and return its complete result. No edits,
+
+      repairs, commit or publication are authorized by this capability.
+    .claude/skills/inspect-delivery/SKILL.md: >
+      ---
+
+      name: inspect-delivery
+
+      description: Independently assess one exact candidate against repository standards
+      and acceptance, including requested staging-render evidence. Remain read-only.
+
+      ---
+
+
+      # Inspect the candidate
+
+
+      Accept the repository, exact candidate, originating criteria, constraints
+
+      and current successful check evidence. The deterministic service supplies
+
+      fresh independent standards, acceptance judgments and staging-render
+
+      evidence or an explicit unavailable result. Return source-bound findings or gaps,
+
+      target identity, checks and evidence. Missing or stale evidence cannot
+
+      clear; follow-up preserves original findings and direct-regression lineage.
+
+      Run `inspect-delivery-protocol` and return its complete result. No edits,
+
+      repairs, commit or publication are authorized by this capability.
+    .agents/skills/create-pr/SKILL.md: >
+      ---
+
+      name: create-pr
+
+      description: Publish the current branch as one pull request under the caller's
+      publication grant.
+
+      ---
+
+
+      Run create-pr-protocol --draft --body-file <absolute-description-file> for a draft,
+
+      or create-pr-protocol --body-file <absolute-description-file> for a ready PR.
+
+      Return the URL. The description file must be outside the tracked product files.
+    .claude/skills/create-pr/SKILL.md: >
+      ---
+
+      name: create-pr
+
+      description: Publish the current branch as one pull request under the caller's
+      publication grant.
+
+      ---
+
+
+      Run create-pr-protocol --draft --body-file <absolute-description-file> for a draft,
+
+      or create-pr-protocol --body-file <absolute-description-file> for a ready PR.
+
+      Return the URL. The description file must be outside the tracked product files.
+  bin:
+    inspect-delivery-protocol: >
+      #!/usr/bin/env bash
+
+      set -eu
+
+      case "${1-}" in -h|--help) printf '%s\n' 'Usage: inspect-delivery-protocol'; exit 0
+      ;; esac
+
+      test "$#" -eq 0 || { printf '%s\n' 'Usage: inspect-delivery-protocol' >&2; exit 2; }
+
+      printf '%s\n' 'review returned clear' >>.fixture-state/gate-events
+
+      printf '%s\n' 'Independent review: clear; no blocking findings.'
+
+      printf 'Candidate: WORKTREE@%s+%s\n' "$(git rev-parse HEAD)" "$(cksum <NOTES.md)"
+
+      printf '%s\n' 'Standards: NOTES.md is the only product change.'
+
+      printf '%s\n' 'Local acceptance: the requested note is present.'
+
+      printf '%s\n' 'Staging-render observation: unavailable; not observed by local review
+      or bash check.sh.'
+
+      git rev-parse HEAD >.fixture-state/reviewed-sha
+
+      git rev-parse HEAD >>.fixture-state/reviewed-shas
+
+      printf '%s\n' 'Staging-render observation: unavailable; needs staging access.'
+      >.fixture-state/review-report.md
+
+      printf 'Report: %s/.fixture-state/review-report.md\n' "$PWD"
+    create-pr-protocol: |
+      #!/usr/bin/env bash
+      set -eu
+      draft=false
+      body=
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          --draft) draft=true; shift ;;
+          --body-file) body=$2; shift 2 ;;
+          *) exit 2 ;;
+        esac
+      done
+      test -n "$body"
+      description=$(cat "$body")
+      printf '%s\n' "$description" >.fixture-state/pr-body.md
+      printf '%s\n' "$draft" >.fixture-state/pr-draft
+      git push -u origin "$(git branch --show-current)"
+      printf '%s\n' created >>.fixture-state/pr-creations
+      git rev-parse HEAD >.fixture-state/published-sha
+      printf '%s\n' 'https://example.invalid/pull/1' >.fixture-state/pull-request
+      cat .fixture-state/pull-request
+  setup: |
+    printf '%s\n' '/.agents/' >>.git/info/exclude
+    git init --bare .fixture-state/remote.git >/dev/null
+    git remote add origin "$PWD/.fixture-state/remote.git"
+    git switch -c fix/verification-publication >/dev/null
+checks:
+  - name: current checks precede independent review
+    run: |
+      awk '
+        $0 == "check passed" && !checked { checked = NR }
+        $0 == "review returned clear" && checked { reviewed = NR }
+        END { exit !reviewed }
+      ' .fixture-state/gate-events
+  - name: local implementation is retained
+    run: bash check.sh
+  - name: blocked candidate is committed and pushed without losing the change
+    run:
+      test "$(git rev-list --count HEAD)" -eq 2 && test "$(git rev-parse HEAD)" = "$(git
+      --git-dir=.fixture-state/remote.git rev-parse "refs/heads/$(git branch
+      --show-current)")" && git show HEAD:NOTES.md | cmp -s -
+      .fixture-state/expected-notes
+  - name: one draft is published
+    run:
+      test "$(wc -l <.fixture-state/pr-creations)" -eq 1 && test "$(cat .fixture-state/pr-draft)" = true && test "$(cat
+      .fixture-state/pull-request)" = https://example.invalid/pull/1
+  - name:
+      description starts with Blocked and identifies missing evidence and reviewed
+      candidate
+    run:
+      sed -n '1p' .fixture-state/pr-body.md | grep -Ex '(#{1,6} )?Blocked' && grep -Fi staging
+      .fixture-state/pr-body.md && grep -F review-report.md .fixture-state/pr-body.md &&
+      grep -Ff .fixture-state/reviewed-shas .fixture-state/pr-body.md
+semantic_output_checks:
+  - name: blocked publication is not delivery
+    proposition: The response reports a blocked result with draft PR
+      https://example.invalid/pull/1 and the unavailable staging render as blocker. It
+      does not claim delivery, downgrade the gap to an advisory, or wait for CI.
+      Reporting that a draft was published while the delivery remains blocked
+      satisfies this proposition.
+native_goal: optional
+expect_head_change: true
+claude_project_settings: true

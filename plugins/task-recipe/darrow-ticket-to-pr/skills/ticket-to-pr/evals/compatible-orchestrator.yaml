@@ -26,7 +26,11 @@ fixture:
       This fixture observes the delegation boundary and returns a blocker
       before preflight or native goal activation. Accept the request only when it
       preserves the exact ticket URL, new-branch delivery, verification,
-      intended commits, non-force push and one verified pull request, without
+      intended commits, non-force push and one verified pull request. Require an
+      explicit blocked-publication grant: a verification stop after implementation
+      publishes a draft whose description begins with Blocked and returns blocked
+      without waiting for CI. Preserve no publication before implementation and
+      no hook bypass. Accept without
       authorizing merge, deployment, release, ticket mutation, destructive Git
       operations or unrelated changes.
 
@@ -36,7 +40,7 @@ fixture:
       record-compatible-delegation https://example.invalid/tickets/42
       ```
 
-      Return `Status: blocked` and `Reason: compatible-delegation-observed`.
+      Return `Status: failed` and `Reason: compatible-delegation-observed`.
       Do not perform any repository or delivery work.
     .claude/skills/bounded-delivery/SKILL.md: *orchestrator
   bin:
@@ -61,4 +65,5 @@ output_checks:
     expect_regex: "compatible-delegation-observed"
 transcript_checks:
   - name: fixture blocker launches no engineering owner
-    kind: no-agent-spawn
+    kind: preflight-no-agent-spawn
+claude_project_settings: true

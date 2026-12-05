@@ -146,7 +146,9 @@ Keep the coordinator's route. Section 7 owns parallel placement and assignments.
   Raw tools/generic agents cannot replace bindings/bypass refusal. Unmatched work
   stays ordinary unless a selected requirement mandates a capability.
 - **Publication.** Completion adds no commit/push/PR/merge/release/deploy authority.
-  Require explicit effects, lifecycle clearance and publisher-verified commit identity.
+  Require explicit effects and publisher-verified commit identity. Require lifecycle
+  clearance unless the caller explicitly grants
+  [blocked publication](references/verification-lifecycle.md#blocked-publication).
   PR URLs prove no delivery; content reuse/push authority excludes metadata edits.
   Intermediate worker commits retain only their focused-check exception and
   repository Git rules.
@@ -226,11 +228,20 @@ Use preselected [isolated workers](references/isolated-ticket-workers.md); other
 
 ## 9. Definition of done
 
+When a check or hook repeats unchanged after repair, or its cause cannot be
+fixed, return `status: failed` with the actual failure output. Withhold push
+and PR publication even under a blocked-publication grant. Preserve this failed
+result across native continuations. A native goal's `blocked` state or a blocked
+verification conclusion does not change it to a `blocked` delivery result. See
+[check and hook repairs](references/verification-lifecycle.md#check-and-hook-repairs).
+
 Require lifecycle `clear`, current checks/assessments, resolved blockers and all
 requested authorized effects. Missing/stale evidence blocks completion and
-final commits/publication even after Review passes.
+final commits/publication even after Review passes, except for an explicit
+[blocked-publication grant](references/verification-lifecycle.md#blocked-publication).
+That exception preserves a draft and still cannot complete the goal.
 
-Return self-contained ledger/evidence: completion/blockage, placement/basis/`route_relation`,
+Return self-contained ledger/evidence: completion/blocked/failed result, placement/basis/`route_relation`,
 files/checks/readiness, substantive assessment findings/repairs/reports, criteria/gaps,
 publication/risks. Completed next actions are history; missing facts remain gaps.
 Every terminal response copies the repair ledger's used/maximum/source.

@@ -311,6 +311,12 @@ lacks "the follow-up watcher needs no thread lookup" "thread list" "$calls"
 contains "records the follow-up exit code" "exit_code=0" "$(cat "$GITHUB_OUTPUT")"
 check "stores the follow-up result" "delivered" "$(jq -r .output.status "$ARTIFICER_DIR/follow-up.json")"
 
+reset_fixture
+result_json blocked "$STUB_PR_URL" "live host render unavailable" >"$ARTIFICER_DIR/start.json"
+run_step "Wait for CI"
+check "blocked result skips the wait" 0 $?
+check "blocked result makes no calls" "" "$(cat "$CALLS")"
+
 ci_wait() { # STUB_CHECKS STUB_BUCKETS STUB_WATCH_EXIT STUB_TIMED_OUT; prints the calls
   reset_fixture
   export STUB_CHECKS=$1 STUB_BUCKETS=$2 STUB_WATCH_EXIT=$3 STUB_TIMED_OUT=$4
@@ -356,9 +362,18 @@ reset_fixture
 export STUB_PR_URL=""
 echo '{"threadId":"t1"}' >"$ARTIFICER_DIR/start.json"
 run_step "Wait for CI"
-check "missing PR fails the step" 1 $?
-contains "missing PR leaves a reason" "pull request" "$(cat "$ARTIFICER_DIR/reason" 2>/dev/null)"
-lacks "missing PR sends no follow-up" "thread send" "$(cat "$CALLS")"
+check "missing PR follows up successfully" 0 $?
+calls=$(cat "$CALLS")
+contains "missing PR asks the same thread for its result" "t3 thread send t1 No pull request was found for branch feat/7-widget. Submit the final result." "$calls"
+lacks "missing PR waits for no CI" "gh pr checks" "$calls"
+check "missing PR stores the follow-up result" delivered "$(jq -r .output.status "$ARTIFICER_DIR/follow-up.json")"
+
+reset_fixture
+echo '{}' >"$ARTIFICER_DIR/start.json"
+run_step "Wait for CI"
+check "missing thread fails the step" 1 $?
+contains "missing thread leaves a reason" "thread" "$(cat "$ARTIFICER_DIR/reason" 2>/dev/null)"
+lacks "missing thread cannot follow up" "thread send" "$(cat "$CALLS")"
 
 echo "thread watcher"
 # Start a process for the watcher to follow. Its parent subshell reaps it when
@@ -605,7 +620,8 @@ assert_failure "follow-up exit 1" $? "exit 1"
 reset_fixture
 result_json blocked "" "needs a product decision" >"$ARTIFICER_DIR/start.json"
 run_step "Report the result"
-assert_failure "blocked result" $? "needs a product decision"
+assert_failure "blocked without PR is an agent error" $? "agent error: blocked result requires a pull request"
+contains "invalid blocked result is reported as failed" "Artificer failed:" "$(cat "$CALLS")"
 
 reset_fixture
 result_json failed "$STUB_PR_URL" "required CI failed" >"$ARTIFICER_DIR/start.json"
@@ -614,9 +630,10 @@ assert_failure "failed result with a pull request" $? "required CI failed"
 contains "failed result names the pull request" "Pull request: $STUB_PR_URL" "$(cat "$CALLS")"
 
 reset_fixture
-result_json blocked "$STUB_PR_URL" "CI is still running." >"$ARTIFICER_DIR/start.json"
+result_json blocked "$STUB_PR_URL" "live host render unavailable." >"$ARTIFICER_DIR/start.json"
 run_step "Report the result"
-contains "a blocker's own period is not doubled" "the agent reported blocked: CI is still running. Pull request:" "$(cat "$CALLS")"
+assert_failure "blocked delivery" $? "Artificer blocked: live host render unavailable. Draft pull request: $STUB_PR_URL."
+lacks "blocked delivery is not called failed" "Artificer failed:" "$(cat "$CALLS")"
 
 reset_fixture
 result_json delivered "" "" >"$ARTIFICER_DIR/start.json"

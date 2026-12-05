@@ -33,4 +33,8 @@ to section 3's inline invocation.
    `codex_internal_context`, cannot release user-owned waits. Set native `blocked`
    only after the host's consecutive-turn threshold; verification conclusions
    alone do not establish it. Resume the same goal after answers.
-   Apply section 9 before completion.
+   Apply section 9's result classification before every terminal response,
+   including the native `blocked` transition. For a repeated or unfixable
+   check/hook failure, the native state is `blocked` but the delivery result
+   remains `status: failed`. Repeat the retained failure output and repair
+   ledger; perform no further repair or publication on an unchanged failure.
