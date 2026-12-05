@@ -33,6 +33,7 @@ If discovery does not work, use the pages above and the
 ## Go deeper
 
 - [Plugin development](plugin-development.md) defines packaging and runtime rules.
+- [Versioning](versioning.md) defines version bumps and lockfile reconciliation.
 - [Python quality](python-quality.md) defines checks for contained backends.
 - [Accepted decisions](decisions/README.md) record settled choices and lifecycle.
 - [Eval development](eval-development.md) explains evidence and native trials.

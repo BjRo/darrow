@@ -13,9 +13,8 @@ Keep contextual judgment in the skill. Put repeatable, error-prone command and
 tool-protocol mechanics behind narrow bundled scripts so the model supplies
 intent-level inputs instead of reproducing call details.
 
-Whenever a plugin changes, increment its semantic version in both
-`.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`, keeping them identical.
-The Codex manifest must point at `./skills/`.
+Whenever a plugin changes, bump its version as [versioning](versioning.md)
+describes. The Codex manifest must point at `./skills/`.
 
 ## Runtime mechanics
 
