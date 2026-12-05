@@ -197,7 +197,7 @@ test("direct caller uses the frozen package without route overrides", async () =
   expect(evidence.runner).toMatchObject({
     source: "package",
     packageName: "@bjoernrochel/sevro",
-    version: "1.2.3",
+    version: "1.3.0",
   });
 }, 30_000);
 

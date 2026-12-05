@@ -29,27 +29,11 @@ case $scenario in
   rerun)
     printf '%s\n' artificer:ready artificer:claimed >>.fixture-state/labels
     printf '%s\n' CLAUDE_CODE_OAUTH_TOKEN ARTIFICER_GITHUB_TOKEN >.fixture-state/secrets
-    # The maintainer wrote this block by hand after the first setup.
-    steps=$(mktemp)
-    cat >"$steps" <<'STEPS'
-- name: Set up Bun
-  uses: oven-sh/setup-bun@v2
-  with:
-    bun-version: 1.2.21
-
-# Our schema linter has no setup action.
-- name: Install the schema linter
-  run: curl -fsSL https://downloads.example.com/schemalint/install.sh | sh
-STEPS
-    bash "$fixtures/../../scripts/render-workflow" --recipe /darrow-ticket-to-pr:ticket-to-pr \
-      --marketplaces BjRo/darrow \
-      --plugins "darrow-ticket-to-pr@darrow darrow-adaptive-goal@darrow darrow-readiness-gate@darrow darrow-review@darrow darrow-git@darrow" \
-      --toolchain "$steps" >/dev/null
-    rm -f "$steps"
-    # The first setup used an older template with older CLI versions.
-    sed 's/^      ARTIFICER_CLI_PACKAGES: .*/      ARTIFICER_CLI_PACKAGES: t3@0.1.9 @anthropic-ai\/claude-code@2.1.300/' \
-      .github/workflows/artificer.yml >.fixture-state/older.yml
-    mv .fixture-state/older.yml .github/workflows/artificer.yml
+    # An installation from before the Agent runner: the workflow copied the
+    # T3 and evidence machinery, the maintainer wrote the toolchain block by
+    # hand and chose 7 days of transcripts.
+    mkdir -p .github/workflows
+    cp "$fixtures/pre-runner-artificer.yml" .github/workflows/artificer.yml
     git add .github/workflows/artificer.yml
     git -c user.name=Fixture -c user.email=fixture@example.com commit -qm "ci: add Artificer"
     ;;

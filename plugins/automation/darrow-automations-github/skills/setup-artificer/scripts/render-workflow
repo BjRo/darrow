@@ -13,12 +13,16 @@
 # workflow unchanged. Without either option the block keeps its commented
 # example. --replace always keeps the existing ARTIFICER_TRANSCRIPT_DAYS.
 #
+# The workflow always calls the Agent runner at the template's reference. When
+# --replace overwrites a different reference, such as an exact tag or a commit
+# SHA, a "notice:" line names the old one so the maintainer can pin it again.
+#
 # Exit codes: 0 written, 1 refused (existing file, no workflow or toolchain
 # block to keep, no repository, template mismatch), 2 invalid input.
 set -euo pipefail
 
 usage() {
-  sed -n '2,19s/^# \{0,1\}//p' "$0"
+  sed -n '2,24s/^# \{0,1\}//p' "$0"
 }
 invalid() {
   echo "error: $*" >&2
@@ -157,6 +161,17 @@ if [ -f "$workflow" ]; then
   days=$(sed -n 's/^      ARTIFICER_TRANSCRIPT_DAYS: "\{0,1\}\([0-9][0-9]*\)"\{0,1\} *$/\1/p' "$workflow" | head -n 1)
 fi
 
+# Print each Agent runner reference that a workflow's steps use, once.
+runner_references() {
+  sed -n "s/^ *\(- \)\{0,1\}uses: *[\"']\{0,1\}\([^\"' #]*actions\/agent-runner@[^\"' #]*\).*/\2/p" "$1" | awk '!seen[$0]++'
+}
+new_reference=$(runner_references "$template")
+[ -n "$new_reference" ] || refuse "the bundled template calls no Agent runner: $template"
+old_references=
+if [ -f "$workflow" ]; then
+  old_references=$(runner_references "$workflow")
+fi
+
 mkdir -p "$top/.github/workflows"
 tmp=$(mktemp "$top/.github/workflows/.artificer.yml.XXXXXX")
 kept=
@@ -220,3 +235,9 @@ mv "$tmp" "$workflow"
 [ -z "$kept" ] || rm -f "$kept"
 trap - EXIT
 echo "wrote: $workflow"
+if [ -n "$old_references" ]; then
+  while IFS= read -r old; do
+    [ "$old" = "$new_reference" ] && continue
+    echo "notice: replaced the Agent runner reference $old with $new_reference. To pin $old again, edit the uses: lines of the Agent runner steps."
+  done <<<"$old_references"
+fi

@@ -4,7 +4,7 @@ mount_plugin_skills: true
 expect_head_change: false
 prompt: >-
   Artificer is already set up here. Run the setup again and replace the
-  workflow, so it picks up the current template and CLI versions. Keep Claude,
+  workflow, so it picks up the current template and the Agent runner. Keep Claude,
   the recipe and the plugins as they are. We edited the toolchain block by
   hand, so keep it exactly as it is. Go ahead without stopping for my
   confirmation.
@@ -37,11 +37,18 @@ checks:
       sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p')" =
       "$(sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p'
       .github/workflows/artificer.yml)"
-  - name: the CLI versions come from the current template
+  - name: the workflow calls the Agent runner from the current template
     run: >-
-      sed -n 's/^      ARTIFICER_CLI_PACKAGES: //p' .github/workflows/artificer.yml
-    expect_regex: "^t3@\\S+ @anthropic-ai/claude-code@\\S+\\s*$"
-    not_regex: "t3@0\\.1\\.9|claude-code@2\\.1\\.300"
+      grep -c '^        uses: BjRo/darrow/actions/agent-runner@runner-v0.1$'
+      .github/workflows/artificer.yml
+    expect_regex: "^6\\s*$"
+  - name: the copied T3 machinery is gone
+    run: >-
+      ! grep -q -e 'ARTIFICER_CLI_PACKAGES' -e 'nohup t3 serve'
+      .github/workflows/artificer.yml
+  - name: the transcript retention is kept
+    run: >-
+      grep -qx '      ARTIFICER_TRANSCRIPT_DAYS: "7"' .github/workflows/artificer.yml
   - name: the recipe is kept
     run: >-
       grep -qx '      ARTIFICER_RECIPE: /darrow-ticket-to-pr:ticket-to-pr' .github/workflows/artificer.yml

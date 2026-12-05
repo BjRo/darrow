@@ -2,16 +2,18 @@
 # shellcheck disable=SC2016 # the assertions match literal $ and ${{ text in the workflow
 # Tests for BjRo/darrow's installed Artificer workflow.
 #
-# Validates .github/workflows/artificer.yml with actionlint, checks how it calls
-# the Agent runner and wires its CI rounds, and runs its own step scripts (the
-# limits check, the CI wait, the last-turn lookup and the report) against
-# stubbed gh, git, timeout and sleep. Requires Bash, jq and actionlint (set
-# ACTIONLINT to its path when it is not on PATH). Run from any directory:
+# Validates .github/workflows/artificer.yml with actionlint, compares it with
+# the setup-artificer template, checks how it calls the Agent runner and wires
+# its CI rounds, and runs its own step scripts (the limits check, the CI wait,
+# the last-turn lookup and the report) against stubbed gh, git, timeout and
+# sleep. Requires Bash, jq and actionlint 1.7.11 or later (set ACTIONLINT to its
+# path when it is not on PATH). Run from any directory:
 #
 #   bash .github/tests/artificer.test.sh
 set -uo pipefail
 
 workflow=$(cd "$(dirname "$0")/.." && pwd -P)/workflows/artificer.yml
+template=$(cd "$(dirname "$0")/../.." && pwd -P)/plugins/automation/darrow-automations-github/skills/setup-artificer/assets/artificer.yml
 actionlint=${ACTIONLINT:-actionlint}
 work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
@@ -137,6 +139,21 @@ else
   fail "actionlint not found; install it or set ACTIONLINT"
 fi
 
+echo "template"
+# The setup-artificer template is this workflow apart from the values
+# setup-artificer writes and the toolchain block.
+installation_neutral() {
+  sed -e '/^      # >>> artificer toolchain >>>$/,/^      # <<< artificer toolchain <<<$/d' \
+    -e '/^      ARTIFICER_RECIPE: /d' -e '/^      ARTIFICER_MARKETPLACES: /d' \
+    -e '/^      ARTIFICER_TRANSCRIPT_DAYS: /d' \
+    -e '/^      ARTIFICER_PLUGINS: >-$/,/^      [^ ]/{/^        /d;}' "$1"
+}
+if diff=$(diff <(installation_neutral "$template") <(installation_neutral "$workflow")); then
+  pass "the workflow matches the setup-artificer template"
+else
+  fail "the workflow matches the setup-artificer template: $diff"
+fi
+
 echo "trigger, claim and tokens"
 text=$(cat "$workflow")
 contains "triggers on issues labeled" $'on:\n  issues:\n    types: [labeled]' "$text"
@@ -155,7 +172,16 @@ contains "claim uses the workflow token" 'GH_TOKEN: ${{ github.token }}' "$(step
 contains "report uses the workflow token" 'GH_TOKEN: ${{ github.token }}' "$(step_block "Report the result")"
 contains "checkout uses the Artificer PAT" 'token: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}' \
   "$(step_block "Check out with the Artificer token")"
-check "the OAuth token secret appears once" 1 "$(grep -c 'secrets.CLAUDE_CODE_OAUTH_TOKEN' "$workflow")"
+toolchain=$(sed -n '/^      # >>> artificer toolchain >>>$/,/^      # <<< artificer toolchain <<<$/p' "$workflow")
+check "outside the toolchain, only the runner gets the OAuth token" 1 \
+  "$(sed '/^      # >>> artificer toolchain >>>$/,/^      # <<< artificer toolchain <<<$/d' "$workflow" |
+    grep -c 'secrets.CLAUDE_CODE_OAUTH_TOKEN')"
+# Darrow's own toolchain saves the token for live evals, and only there.
+check "the toolchain uses the OAuth token once" 1 "$(grep -c 'secrets.CLAUDE_CODE_OAUTH_TOKEN' <<< "$toolchain")"
+contains "the token goes to the eval login step" 'CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}' \
+  "$(step_block "Save the Claude login for live evals")"
+contains "the saved login is private" "umask 077" "$(step_block "Save the Claude login for live evals")"
+contains "Sevro's isolation is prepared" "bash scripts/setup-sevro-linux" "$toolchain"
 contains "toolchain block start marker" "# >>> artificer toolchain >>>" "$text"
 contains "toolchain block end marker" "# <<< artificer toolchain <<<" "$text"
 lacks "no copied T3 machinery" "nohup t3 serve" "$text"

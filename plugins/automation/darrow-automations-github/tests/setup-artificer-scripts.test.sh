@@ -15,6 +15,8 @@ plugin=$(cd "$(dirname "$0")/.." && pwd -P)
 skill="$plugin/skills/setup-artificer"
 scripts="$skill/scripts"
 template="$skill/assets/artificer.yml"
+pre_runner="$skill/evals/fixtures/pre-runner-artificer.yml"
+runner=BjRo/darrow/actions/agent-runner@runner-v0.1
 actionlint=${ACTIONLINT:-actionlint}
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
@@ -93,7 +95,7 @@ lint "rendered workflow passes actionlint" "$workflow"
 text=$(cat "$workflow")
 contains "recipe value" "      ARTIFICER_RECIPE: /darrow-ticket-to-pr:ticket-to-pr" "$text"
 contains "marketplace value" "      ARTIFICER_MARKETPLACES: BjRo/darrow" "$text"
-contains "plugins as a folded list" $'      ARTIFICER_PLUGINS: >-\n        darrow-ticket-to-pr@darrow\n        darrow-adaptive-goal@darrow\n      # Exact versions' "$text"
+contains "plugins as a folded list" $'      ARTIFICER_PLUGINS: >-\n        darrow-ticket-to-pr@darrow\n        darrow-adaptive-goal@darrow\n      # Days to keep' "$text"
 lacks "old default plugins are gone" "darrow-matt-pocock@darrow" "$text"
 check "without a toolchain the template block stays" \
   "$(sed -n '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</p' "$template")" \
@@ -135,7 +137,7 @@ check "toolchain steps sit between the markers, indented as steps" \
           path: ~/.bun/install/cache
           key: bun-\${{ runner.os }}-\${{ hashFiles('bun.lock') }}
       # <<< artificer toolchain <<<" "$block"
-contains "toolchain steps run before the CLI install" $'      # <<< artificer toolchain <<<\n\n      - name: Cache npm downloads' "$(cat "$workflow")"
+contains "toolchain steps run before the CI wait script and the runner" $'      # <<< artificer toolchain <<<\n\n      - name: Write the CI wait script' "$(cat "$workflow")"
 
 echo "render-workflow: keep the toolchain"
 toolchain_block() { sed -n '/^      # >>> artificer toolchain >>>$/,/^      # <<< artificer toolchain <<<$/p' "$1"; }
@@ -165,7 +167,7 @@ else
 fi
 text=$(cat "$workflow")
 contains "values are rendered again" "      ARTIFICER_MARKETPLACES: . BjRo/darrow" "$text"
-contains "plugins are rendered again" $'ARTIFICER_PLUGINS: >-\n        darrow-ticket-to-pr@darrow\n        tool@local\n      # Exact' "$text"
+contains "plugins are rendered again" $'ARTIFICER_PLUGINS: >-\n        darrow-ticket-to-pr@darrow\n        tool@local\n      # Days' "$text"
 check "everything outside the values and toolchain matches the template" \
   "$(grep -v -e '^      ARTIFICER_RECIPE:' -e '^      ARTIFICER_MARKETPLACES:' -e '^        [a-z0-9.-]*@[a-z0-9.-]*$' "$template" | sed '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</d')" \
   "$(grep -v -e '^      ARTIFICER_RECIPE:' -e '^      ARTIFICER_MARKETPLACES:' -e '^        [a-z0-9.-]*@[a-z0-9.-]*$' "$workflow" | sed '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</d')"
@@ -218,6 +220,55 @@ for broken in start end twice reversed; do
 done
 lacks "refusals leave no temporary file" ".artificer.yml." "$(ls -a "$repo/.github/workflows")"
 
+echo "render-workflow: runner reference"
+runner_lines() { grep -c "^        uses: $1\$" "$2"; }
+reset_repo
+render
+check "a new workflow calls the template's runner reference six times" 6 "$(runner_lines "$runner" "$workflow")"
+check "a new workflow prints no runner notice" "wrote: $workflow" "$out"
+for old in BjRo/darrow/actions/agent-runner@runner-v0.1.0 \
+  BjRo/darrow/actions/agent-runner@0123456789abcdef0123456789abcdef01234567; do
+  sed "s|uses: $runner\$|uses: $old|" "$workflow" >"$work/pinned.yml"
+  cp "$work/pinned.yml" "$workflow"
+  render --replace
+  check "replacing ${old##*@} exits 0" 0 "$code"
+  check "replacing ${old##*@} writes the template's reference" 6 "$(runner_lines "$runner" "$workflow")"
+  check "replacing ${old##*@} keeps no old reference" 0 "$(grep -c "agent-runner@${old##*@}" "$workflow")"
+  check "replacing ${old##*@} names the old reference once" \
+    "notice: replaced the Agent runner reference $old with $runner. To pin $old again, edit the uses: lines of the Agent runner steps." \
+    "$(grep '^notice:' <<<"$out")"
+done
+render --replace
+check "replacing the same reference prints no notice" "wrote: $workflow" "$out"
+
+echo "render-workflow: move a pre-runner installation"
+reset_repo
+mkdir -p "$repo/.github/workflows"
+cp "$pre_runner" "$workflow"
+toolchain_block "$workflow" >"$work/pre-before"
+run render-workflow --recipe /darrow-ticket-to-pr:ticket-to-pr --marketplaces BjRo/darrow \
+  --plugins "$default_plugins" --replace --keep-toolchain
+check "moving exits 0" 0 "$code"
+check "moving prints only the workflow path" "wrote: $workflow" "$out"
+toolchain_block "$workflow" >"$work/pre-after"
+if cmp -s "$work/pre-before" "$work/pre-after"; then
+  pass "moving keeps the toolchain block byte for byte"
+else
+  fail "moving keeps the toolchain block byte for byte: $(diff "$work/pre-before" "$work/pre-after")"
+fi
+text=$(cat "$workflow")
+contains "moving keeps the transcript retention" '      ARTIFICER_TRANSCRIPT_DAYS: "7"' "$text"
+check "moving calls the runner six times" 6 "$(runner_lines "$runner" "$workflow")"
+for copied in ARTIFICER_CLI_PACKAGES ARTIFICER_QUIET_SECONDS "nohup t3 serve" watch-thread harness-evidence; do
+  lacks "moving drops the copied machinery: $copied" "$copied" "$text"
+done
+contains "moving takes the limits from repository variables" \
+  "ARTIFICER_TIMEOUT_MINUTES: \${{ vars.ARTIFICER_TIMEOUT_MINUTES || '240' }}" "$text"
+check "moving matches the template outside the values and toolchain" \
+  "$(grep -v -e '^      ARTIFICER_RECIPE:' -e '^      ARTIFICER_MARKETPLACES:' -e '^      ARTIFICER_TRANSCRIPT_DAYS:' -e '^        [a-z0-9.-]*@[a-z0-9.-]*$' "$template" | sed '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</d')" \
+  "$(grep -v -e '^      ARTIFICER_RECIPE:' -e '^      ARTIFICER_MARKETPLACES:' -e '^      ARTIFICER_TRANSCRIPT_DAYS:' -e '^        [a-z0-9.-]*@[a-z0-9.-]*$' "$workflow" | sed '/# >>> artificer toolchain >>>/,/# <<< artificer toolchain <<</d')"
+lint "a moved workflow passes actionlint" "$workflow"
+
 echo "render-workflow: other values"
 reset_repo
 render --marketplaces ". https://github.com/acme/tools.git" --plugins "darrow-ticket-to-pr@darrow tool@acme-tools"
@@ -236,7 +287,7 @@ check "refuses to overwrite an existing workflow" 1 "$code"
 contains "names the existing file and the flag" "$workflow exists; pass --replace" "$err"
 render --replace --plugins "darrow-ticket-to-pr@darrow"
 check "--replace overwrites it" 0 "$code"
-contains "replaced file has the new plugins" $'ARTIFICER_PLUGINS: >-\n        darrow-ticket-to-pr@darrow\n      # Exact' "$(cat "$workflow")"
+contains "replaced file has the new plugins" $'ARTIFICER_PLUGINS: >-\n        darrow-ticket-to-pr@darrow\n      # Days' "$(cat "$workflow")"
 
 echo "render-workflow: transcript retention"
 reset_repo
