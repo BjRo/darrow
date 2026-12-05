@@ -13,6 +13,11 @@ failure it releases its claim, and a retry starts a new run instead of resuming
 the session. It also sets no repository-wide cap on concurrent runs. ADR-0019
 lists the rules that still apply.
 
+Merging (2026-12-05): [ADR-0021](ADR-0021-let-merge-ready-grant-merge-authority-for-one-pull-request.md)
+records where the Merging automation departs from this decision. The
+`merge:ready` label grants merge authority for one pull request, with branch
+protection still enforced. This decision stays in force for issue delivery.
+
 ## Context
 
 Recurring delivery needs explicit authority, duplicate prevention and capacity
