@@ -167,6 +167,12 @@ jobs:
           shellcheck --version
           bun install --frozen-lockfile
           bun run hooks:install
+
+      # Live evals run each trial in Sevro's sandbox, which needs bubblewrap
+      # and socat on Linux. The script installs them, grants bwrap its
+      # namespaces on Ubuntu 24.04 and probes the result, as CI does.
+      - name: Prepare Sevro's native isolation
+        run: bash scripts/setup-sevro-linux
       # <<< artificer toolchain <<<
 
       - name: Write the CI wait script
