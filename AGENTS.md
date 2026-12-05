@@ -21,6 +21,7 @@ For step-by-step troubleshooting and debugging, use
 - Before changing plugin boundaries or capability/orchestration ownership, read [docs/design.md](docs/design.md).
 - Before changing any plugin, read [docs/plugin-development.md](docs/plugin-development.md).
 - Before creating or editing documentation, including plugin READMEs, read [docs/documentation-quality.md](docs/documentation-quality.md).
+- Before reconciling plugin versions or lockfiles, such as in a merge conflict, read [docs/versioning.md](docs/versioning.md).
 - Before changing or running evals, read [docs/eval-development.md](docs/eval-development.md).
 - Before final verification of a plugin change, run `bun run eval:impact <changed-path>...`
   and weigh each reason against the diff. See [eval impact report](docs/eval-development.md#eval-impact-report).
