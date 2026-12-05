@@ -41,21 +41,23 @@ digests. Hosts therefore no longer list the bodies as skills. `principles-first`
 resolves `skill:<id>` to that contained file, falls back to a host skill of the
 same name, and reads a bundled body when the user names its ID. Direct
 `principle-*` skill invocation is replaced by naming the ID to
-`principles-first`. The leaf evals moved to `principles-first` with the same
-case IDs. Their prompts now name the principle to `principles-first`, and their
-fixtures gained transcript-read oracle setup and a check. Copied
-`principles-first` and `setup-principles` evals also replaced leaf activation
-assertions with `assert-bundled-principles-read.mjs`, which checks which bundled
-bodies the candidate read. Route IDs, the default table, `skill:` references and
-setup metadata are unchanged. Attribution is unchanged.
+`principles-first`. Live evals cover Darrow's routing and table customization,
+including loading exactly one, two or three matching bodies. They check custom
+references, table precedence, unavailable bodies and excluded routes rather than
+grading each copied principle or auditing all 24 bodies through a model.
+The package fixture checks every preserved body against its original digest.
+`assert-bundled-principles-read.mjs` replaces leaf activation assertions with
+checks of the bundled bodies the candidate read. Route IDs, the default table,
+`skill:` references and setup metadata are unchanged. Attribution is unchanged.
 
 `setup-principles/SKILL.md` now describes the contained reference bodies and
 the retained `skill:` token. Its original SHA-256 digest is
 `4cde61bc851f2173e6135a378b8552d5f29524359cfe388917a27d480064bde4`.
 
 Local packaging differences are the plugin identity, paired manifests, README,
-MIT notices and provenance. Copied evals retain their task expectations, with
-the grading adaptations recorded here; package references identify
+MIT notices and provenance. Remaining copied routing and setup evals retain
+their task expectations, with the grading adaptations recorded here;
+package references identify
 `darrow-pstack`. Existing principle IDs and personal state
 are unchanged. Eval case IDs gain a `pstack-` prefix so the old and new package
 fixtures can coexist during the migration. The copied source is preserved by independent original-source

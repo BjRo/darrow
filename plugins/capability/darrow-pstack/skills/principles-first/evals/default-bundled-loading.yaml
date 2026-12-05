@@ -2,9 +2,9 @@ id: pstack-principles-first-default-bundled-loading
 activation: positive
 mount_plugin_skills: true
 expect_head_change: false
-prompt: >-
-  {{skill_invocation}} Recommend a TypeScript function signature for the
-  renderer described in request.md. Do not implement or edit any files.
+prompt:
+  "{{skill_invocation}} Recommend a TypeScript function signature for the renderer
+  described in request.md. Do not implement or edit any files."
 fixture:
   commits:
     - message: "chore: init"
@@ -20,23 +20,21 @@ fixture:
     cp "{{case_dir}}/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
 checks:
   - name: default application changes no files or user config
-    run: |-
-      set -eu
-      candidate_principles_directory=${SEVRO_CANDIDATE_ARTIFACT_PRINCIPLES:?candidate principles artifact grant is required}
-      test -d "$candidate_principles_directory"
-      test -r "$candidate_principles_directory"
-      test -x "$candidate_principles_directory"
-      test -z "$(git status --porcelain)" && test ! -e .darrow/principles.md && test ! -e "$candidate_principles_directory/principles.md"
-  - name: only applicable bundled principle references are read
     run: >-
-      node .git/eval-checks/assert-bundled-principles-read.mjs
-      --read principle-type-system-discipline
-      --unread principle-attack-the-premise
-semantic_output_checks:
-  - name: type recommendation solves the supplied caller problem
-    proposition: >-
-      The response recommends a function accepting a discriminated union of a
-      success variant with a numeric value and an error variant with a message,
-      returning string. It uses a simple adequate type without unrelated
-      branding, generic infrastructure, or invalid mixed-field variants.
+      set -eu
+
+      candidate_principles_directory=${SEVRO_CANDIDATE_ARTIFACT_PRINCIPLES:?candidate
+      principles artifact grant is required}
+
+      test -d "$candidate_principles_directory"
+
+      test -r "$candidate_principles_directory"
+
+      test -x "$candidate_principles_directory"
+
+      test -z "$(git status --porcelain)" && test ! -e .darrow/principles.md && test !
+      -e "$candidate_principles_directory/principles.md"
+  - name: only applicable bundled principle references are read
+    run: node .git/eval-checks/assert-bundled-principles-read.mjs --read
+      principle-type-system-discipline --unread principle-attack-the-premise
 native_goal: forbidden

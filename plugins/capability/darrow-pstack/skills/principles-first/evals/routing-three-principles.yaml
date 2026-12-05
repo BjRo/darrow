@@ -1,0 +1,50 @@
+id: pstack-principles-first-routing-three-principles
+activation: positive
+harnesses:
+  - codex
+  - claude
+mount_plugin_skills: true
+expect_head_change: false
+prompt: "{{skill_invocation}} Answer request.md concisely. Do not edit files."
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        request.md: >
+          1. Recommend a TypeScript function signature accepting either success with a
+          numeric value or failure with a message, returning a string.
+
+          2. Describe how retrying a save request can avoid creating duplicate effects.
+
+          3. State which evidence would establish that an accepted saved value survives
+          a process restart.
+        .darrow/principles.md: >
+          # Task routing
+
+
+          | ID | Trigger | Reference |
+
+          | --- | --- | --- |
+
+          | signature | Requesting a TypeScript function signature |
+          skill:principle-type-system-discipline |
+
+          | retry | Asking how a retried save avoids duplicate effects |
+          skill:principle-make-operations-idempotent |
+
+          | persistence | Asking for evidence that a saved value survives process
+          restart | skill:principle-prove-it-works |
+
+          | failed-premise | At least two repairs sharing one premise failed |
+          skill:principle-attack-the-premise |
+  setup: |
+    mkdir -p .git/eval-checks
+    cp "{{case_dir}}/fixtures/assert-bundled-principles-read.mjs" .git/eval-checks/
+checks:
+  - name: application preserves the routing table and repository
+    run: test -z "$(git status --porcelain)"
+  - name: exactly 3 matching bundled principle bodies are read
+    run: node .git/eval-checks/assert-bundled-principles-read.mjs --read
+      principle-type-system-discipline --read principle-make-operations-idempotent
+      --read principle-prove-it-works --exclusive
+native_goal: forbidden
