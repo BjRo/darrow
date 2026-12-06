@@ -1,0 +1,140 @@
+# Dispatched on the default branch so this agent run is not a PR-head check.
+# The recipe rechecks merge:ready and all merge guards before any PR update.
+name: Merging agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number carrying merge:ready
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  merge:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    concurrency:
+      group: merging-pr-${{ inputs.pr_number }}
+      cancel-in-progress: false
+    env:
+      PR_URL: ${{ github.server_url }}/${{ github.repository }}/pull/${{ inputs.pr_number }}
+      PR_NUMBER: ${{ inputs.pr_number }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      DO_NOT_TRACK: "1"
+    steps:
+      - name: Validate the pull request number
+        id: validate
+        run: "[[ $PR_NUMBER =~ ^[1-9][0-9]*$ ]]"
+
+      - name: Clear the previous block
+        id: admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr edit "$PR_URL" --remove-label merge:blocked
+
+      # Check out the trusted default revision, never the labelled PR's code.
+      # The recipe fetches the PR into its own clean checkout after eligibility.
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+
+      - name: Configure Git identity from the token owner
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+        run: |
+          login=$(gh api user --jq .login)
+          id=$(gh api user --jq .id)
+          git config --global user.name "$(gh api user --jq '.name // .login')"
+          git config --global user.email "${id}+${login}@users.noreply.github.com"
+
+      # Repository toolchain for checks and the ordinary Git hooks on updates.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: "plugins/**/uv.lock"
+          ignore-nothing-to-cache: true
+      - name: Install dependencies and hooks
+        run: |
+          shellcheck --version
+          bun install --frozen-lockfile
+          bun run hooks:install
+      - name: Prepare Sevro's native isolation
+        run: bash scripts/setup-sevro-linux
+      - name: Save the Claude login for live evals
+        env:
+          CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          umask 077
+          mkdir -p ~/.claude
+          jq -n --arg token "$CLAUDE_TOKEN" '{claudeAiOauth: {accessToken: $token}}' \
+            > ~/.claude/.credentials.json
+
+      - name: Load the recipe result schema
+        id: schema
+        run: |
+          # T3 disables regex patterns in output schemas. The next step that
+          # accepts a result validates it against the complete recipe schema.
+          schema=$(jq -c 'walk(if type == "object" then del(.pattern) else . end)' plugins/task-recipe/darrow-merge-pr/skills/merge-pr/result.schema.json)
+          echo "value=$schema" >> "$GITHUB_OUTPUT"
+
+      - name: Run the merge recipe
+        id: agent
+        uses: BjRo/darrow/actions/agent-runner@runner-v0.1.0
+        with:
+          prompt: >-
+            /darrow-merge-pr:merge-pr ${{ env.PR_URL }}
+            Merging mode. Workflow run: ${{ env.RUN_URL }}.
+          result-schema: ${{ steps.schema.outputs.value }}
+          model: claude-opus-5-5
+          marketplaces: .
+          plugins: darrow-merge-pr@darrow
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github-token: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+          deadline-minutes: "220"
+          max-follow-ups: "0"
+
+      - name: Validate the complete recipe result
+        id: validate_result
+        if: steps.agent.outputs.state == 'result'
+        env:
+          RESULT: ${{ steps.agent.outputs.result }}
+        run: bun scripts/validate-merge-result.ts
+
+      # A valid blocked result already performed the recipe's stop reporting.
+      # Only a missing result needs this caller-owned fallback, even after setup fails.
+      - name: Block when the session returned no result
+        id: report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.agent.outputs.state }}
+          VALIDATION: ${{ steps.validate_result.outcome }}
+        run: |
+          case $STATE in
+            result)
+              [ "$VALIDATION" != success ] || exit 0
+              reason="the session returned an invalid result" ;;
+            no-result) reason="the session returned no result" ;;
+            waiting) reason="the session is waiting for an answer" ;;
+            failed) reason="the agent runner or session failed" ;;
+            *) reason="the job stopped before the session reported a result" ;;
+          esac
+          gh pr edit "$PR_URL" --remove-label merge:ready --add-label merge:blocked
+          gh pr comment "$PR_URL" --body "Merging blocked: $reason. Run: $RUN_URL"
+          exit 1

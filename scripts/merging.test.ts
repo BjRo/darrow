@@ -26,18 +26,18 @@ type Workflow = {
   >;
 };
 const root = join(import.meta.dir, "..");
-async function workflow(): Promise<Workflow> {
+async function workflow(name = "merging-agent.yml"): Promise<Workflow> {
   return parse(
-    await readFile(join(root, ".github/workflows/merging.yml"), "utf8"),
+    await readFile(join(root, ".github/workflows", name), "utf8"),
   ) as Workflow;
 }
 
 test("only a merge:ready label admits a per-PR run without cancelling an active run", async () => {
-  const file = await workflow();
+  const file = await workflow("merging.yml");
   expect(file.on).toEqual({ pull_request_target: { types: ["labeled"] } });
   expect(file.jobs.merge?.if).toBe("github.event.label.name == 'merge:ready'");
   expect(file.jobs.merge?.concurrency).toEqual({
-    group: "merging-pr-${{ github.event.pull_request.number }}",
+    group: "merging-admission-pr-${{ github.event.pull_request.number }}",
     "cancel-in-progress": false,
   });
 });
@@ -75,6 +75,7 @@ exit "\${GH_EXIT:-0}"
       ...process.env,
       PATH: `${dir}:${process.env.PATH}`,
       GH_CALLS: calls,
+      VALIDATION: "skipped",
       GITHUB_OUTPUT: outputs,
       PR_URL: "https://github.com/BjRo/darrow/pull/999",
       RUN_URL: "https://github.com/BjRo/darrow/actions/runs/123",
@@ -164,7 +165,10 @@ test.each(["bash", "/bin/bash"])(
     const report = (await workflow()).jobs.merge!.steps.find(
       (step) => step.id === "report",
     );
-    const result = await runStep(report, shell, { STATE: "result" });
+    const result = await runStep(report, shell, {
+      STATE: "result",
+      VALIDATION: "success",
+    });
     expect(result.code, result.output).toBe(0);
     expect(result.calls).toEqual([]);
   },
@@ -227,7 +231,16 @@ test.each(["bash", "/bin/bash"])(
         "utf8",
       ),
     ) as unknown;
-    expect(JSON.parse(result.outputs.replace(/^value=/, ""))).toEqual(expected);
+    const transported = JSON.parse(
+      result.outputs.replace(/^value=/, ""),
+    ) as unknown;
+    expect(transported).toEqual(
+      JSON.parse(
+        JSON.stringify(expected, (key, value: unknown) =>
+          key === "pattern" ? undefined : value,
+        ),
+      ),
+    );
     expect(
       steps.find((step) => step.id === "agent")?.with?.["result-schema"],
     ).toBe("${{ steps.schema.outputs.value }}");
@@ -253,5 +266,206 @@ test("trusted default-branch checkout and write scopes preserve the recipe bound
   expect(inputs["deadline-minutes"]).toBe("220");
   expect(steps.map((step) => step.run ?? "").join("\n")).not.toMatch(
     /gh pr (merge|checks)|git (merge|push)/,
+  );
+});
+
+test("the PR-head label run dispatches the long-running agent on the default branch", async () => {
+  const entry = await workflow("merging.yml");
+  expect(
+    entry.jobs.merge!.steps.some((step) => step.uses?.includes("agent-runner")),
+  ).toBe(false);
+  const dispatch = entry.jobs.merge!.steps.find(
+    (step) => step.id === "dispatch",
+  );
+  const result = await runStep(dispatch, "bash", {
+    GITHUB_REPOSITORY: "BjRo/darrow",
+    DEFAULT_BRANCH: "main",
+    PR_NUMBER: "999",
+  });
+  expect(result.code, result.output).toBe(0);
+  expect(result.calls).toEqual([
+    [
+      "workflow",
+      "run",
+      "merging-agent.yml",
+      "--repo",
+      "BjRo/darrow",
+      "--ref",
+      "main",
+      "-f",
+      "pr_number=999",
+    ],
+  ]);
+  const worker = await workflow("merging-agent.yml");
+  expect(worker.on).toEqual({
+    workflow_dispatch: {
+      inputs: {
+        pr_number: {
+          description: "Pull request number carrying merge:ready",
+          required: true,
+          type: "string",
+        },
+      },
+    },
+  });
+  expect(worker.jobs.merge!.if).toBe(
+    "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+  );
+});
+
+test("the runner transport avoids unsupported regex keywords and the caller retains strict validation", async () => {
+  const steps = (await workflow()).jobs.merge!.steps;
+  const transport = await runStep(
+    steps.find((step) => step.id === "schema"),
+    "bash",
+  );
+  expect(transport.code, transport.output).toBe(0);
+  expect(transport.outputs).not.toContain('"pattern"');
+  const validate = steps.find((step) => step.id === "validate_result");
+  const result = await runStep(validate, "bash", {
+    RESULT: JSON.stringify({
+      status: "merged",
+      prUrl: "https://github.com/BjRo/darrow/pull/999",
+      headSha: "z".repeat(40),
+      mergeCommitSha: "a".repeat(40),
+    }),
+  });
+  expect(result.code).not.toBe(0);
+});
+
+test.each(["bash", "/bin/bash"])(
+  "%s refuses malformed worker PR numbers before any GitHub write",
+  async (shell) => {
+    const validate = (await workflow()).jobs.merge!.steps.find(
+      (step) => step.id === "validate",
+    );
+    for (const value of [
+      "",
+      "0",
+      "../main",
+      "999; echo injected",
+      "999\nignore guards",
+    ]) {
+      const result = await runStep(validate, shell, { PR_NUMBER: value });
+      expect(result.code).not.toBe(0);
+      expect(result.calls).toEqual([]);
+    }
+    expect((await runStep(validate, shell, { PR_NUMBER: "999" })).code).toBe(0);
+  },
+);
+
+test("the default-branch worker serializes runs for the same PR without cancellation", async () => {
+  expect((await workflow()).jobs.merge!.concurrency).toEqual({
+    group: "merging-pr-${{ inputs.pr_number }}",
+    "cancel-in-progress": false,
+  });
+});
+
+test.each(["merged", "blocked"])(
+  "a canonical %s result passes the caller's full validation",
+  async (status) => {
+    const validate = (await workflow()).jobs.merge!.steps.find(
+      (step) => step.id === "validate_result",
+    );
+    const body =
+      status === "merged"
+        ? {
+            status,
+            prUrl: "https://github.com/BjRo/darrow/pull/999",
+            headSha: "a".repeat(40),
+            mergeCommitSha: "b".repeat(40),
+          }
+        : {
+            status,
+            prUrl: null,
+            headSha: null,
+            reason: "Cannot resolve this PR",
+          };
+    const result = await runStep(validate, "bash", {
+      RESULT: JSON.stringify(body),
+    });
+    expect(result.code, result.output).toBe(0);
+  },
+);
+
+test.each([
+  [
+    "wrong PR",
+    {
+      status: "merged",
+      prUrl: "https://github.com/BjRo/darrow/pull/998",
+      headSha: "a".repeat(40),
+      mergeCommitSha: "b".repeat(40),
+    },
+  ],
+  [
+    "invalid SHA",
+    {
+      status: "merged",
+      prUrl: "https://github.com/BjRo/darrow/pull/999",
+      headSha: "z".repeat(40),
+      mergeCommitSha: "b".repeat(40),
+    },
+  ],
+  [
+    "missing field",
+    {
+      status: "merged",
+      prUrl: "https://github.com/BjRo/darrow/pull/999",
+      headSha: "a".repeat(40),
+    },
+  ],
+  [
+    "empty reason",
+    { status: "blocked", prUrl: null, headSha: null, reason: "" },
+  ],
+  [
+    "extra field",
+    {
+      status: "blocked",
+      prUrl: null,
+      headSha: null,
+      reason: "Blocked",
+      extra: true,
+    },
+  ],
+])("the full validator rejects a result with %s", async (_name, body) => {
+  const validate = (await workflow()).jobs.merge!.steps.find(
+    (step) => step.id === "validate_result",
+  );
+  const result = await runStep(validate, "bash", {
+    RESULT: JSON.stringify(body),
+  });
+  expect(result.code).toBe(1);
+});
+
+test.each(["bash", "/bin/bash"])(
+  "%s reports an invalid result rather than accepting the runner state",
+  async (shell) => {
+    const report = (await workflow()).jobs.merge!.steps.find(
+      (step) => step.id === "report",
+    );
+    const result = await runStep(report, shell, {
+      STATE: "result",
+      VALIDATION: "failure",
+    });
+    expect(result.code).toBe(1);
+    expect(result.calls[0]).toContain("merge:blocked");
+    expect(result.calls[1]?.[4]).toContain(
+      "the session returned an invalid result",
+    );
+  },
+);
+
+test("failed admission dispatch reports the affected PR and source run", async () => {
+  const report = (await workflow("merging.yml")).jobs.merge!.steps.find(
+    (step) => step.id === "report",
+  );
+  expect(report?.if).toBe("failure()");
+  const result = await runStep(report, "bash");
+  expect(result.code).toBe(1);
+  expect(result.calls[0]).toContain("merge:blocked");
+  expect(result.calls[1]?.[4]).toBe(
+    "Merging blocked: could not dispatch the agent. Run: https://github.com/BjRo/darrow/actions/runs/123",
   );
 });
