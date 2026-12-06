@@ -1,0 +1,15 @@
+{
+  "name": "darrow-merge-pr",
+  "version": "0.1.1",
+  "description": "Update one pull request and squash-merge its verified head into the default branch",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Darrow -> Merge PR",
+    "shortDescription": "Update and squash-merge one verified PR",
+    "longDescription": "Check one PR, update its branch when needed, wait for all checks on its exact head, and squash-merge into the default branch.",
+    "developerName": "Björn Rochel",
+    "category": "Productivity",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": ["Use $merge-pr to squash-merge this pull request."]
+  }
+}

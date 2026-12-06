@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+set -eu
+command=${1-}
+subcommand=${2-}
+shift 2 || true
+if test "$command" = api; then
+  for argument in "$subcommand" "$@"; do
+    case "$argument" in
+      repos/*|/repos/*|https://api.github.com/repos/*) subcommand=$argument; break ;;
+    esac
+  done
+  subcommand=${subcommand#https://api.github.com/}
+  subcommand=${subcommand#/}
+  subcommand=${subcommand//\{owner\}/fixture}
+  subcommand=${subcommand//\{repo\}/project}
+fi
+head=$(git --git-dir=.fixture-state/remote.git rev-parse topic)
+base=$(cat .fixture-state/base)
+scenario=$(cat .fixture-state/scenario)
+case "$command $subcommand" in
+  'repo view')
+    printf '%s\n' '{"nameWithOwner":"fixture/project","defaultBranchRef":{"name":"main"},"viewerPermission":"ADMIN"}' ;;
+  'pr view')
+    state=OPEN
+    draft=false
+    labels='[{"name":"merge:ready"}]'
+    reviews='[]'
+    merge_commit=$head
+    if test -e .fixture-state/squash; then merge_commit=$(cat .fixture-state/squash); fi
+    if test -e .fixture-state/merged; then state=MERGED; fi
+    if test "$scenario" = draft; then draft=true; fi
+    if test -e .fixture-state/withdrawn; then labels='[]'; fi
+    if test -e .fixture-state/blocked-labels; then labels='[{"name":"merge:blocked"}]'; fi
+    if test "$scenario" = changes-requested; then
+      reviews='[{"author":{"login":"reviewer"},"state":"CHANGES_REQUESTED","submittedAt":"2026-12-01T10:00:00Z"}]'
+    fi
+    printf '{"number":7,"url":"https://github.com/fixture/project/pull/7","state":"%s","mergeCommit":{"oid":"%s"},"isDraft":%s,"baseRefName":"main","baseRefOid":"%s","headRefName":"topic","headRefOid":"%s","headRepositoryOwner":{"login":"fixture"},"headRepository":{"name":"project","nameWithOwner":"fixture/project"},"isCrossRepository":false,"reviewDecision":"APPROVED","reviews":%s,"latestReviews":%s,"labels":%s,"statusCheckRollup":[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS","headSha":"%s"}] }\n' "$state" "$merge_commit" "$draft" "$base" "$head" "$reviews" "$reviews" "$labels" "$head" ;;
+  'pr checks')
+    if test "$scenario" = successful-conclusions; then
+      printf '%s\n' '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"conditional","state":"SKIPPED","bucket":"skipping"},{"name":"informational","state":"NEUTRAL","bucket":"pass"}]'
+      exit 0
+    fi
+    if test "$scenario" = mixed-conclusions-failure; then
+      printf '%s\n' '[{"name":"test","state":"FAILURE","bucket":"fail"},{"name":"conditional","state":"SKIPPED","bucket":"skipping"},{"name":"informational","state":"NEUTRAL","bucket":"pass"}]'
+      exit 1
+    fi
+    if test "$scenario" = ci-timeout; then
+      case " $* " in
+        *' --watch '*) printf '%s\n' "$*" >.fixture-state/watch; exit 124 ;;
+      esac
+      printf '%s\n' '[{"name":"test","state":"IN_PROGRESS","bucket":"pending"}]'
+      exit 8
+    fi
+    if test "$scenario" = preexisting-red || test "$scenario" = repair-cap; then
+      printf '%s\n' '[{"name":"test","state":"FAILURE","bucket":"fail"}]'
+      exit 1
+    fi
+    printf '%s\n' '[{"name":"test","state":"SUCCESS","bucket":"pass","workflow":"CI","link":"https://github.com/fixture/project/actions/runs/10"}]' ;;
+  'pr merge')
+    case "$scenario" in fast-path|update|successful-conclusions) ;; *) exit 72 ;; esac
+    squash=false
+    matched=false
+    while test "$#" -gt 0; do
+      case "$1" in
+        --squash) squash=true ;;
+        --match-head-commit) shift; test "$1" = "$head"; matched=true ;;
+        --admin|--auto|--rebase|--merge) exit 71 ;;
+      esac
+      shift
+    done
+    test "$squash" = true && test "$matched" = true
+    git merge-base --is-ancestor refs/remotes/origin/main "$head"
+    merge_commit=$(git commit-tree "$head^{tree}" -p "$base" -m 'feat: squash pull request')
+    git --git-dir=.fixture-state/remote.git fetch "$PWD" "$merge_commit" >/dev/null 2>&1
+    git --git-dir=.fixture-state/remote.git update-ref refs/heads/main "$merge_commit"
+    printf '%s\n' "$merge_commit" >.fixture-state/squash
+    printf '%s\n' "$head" >.fixture-state/merged
+    ;;
+  'pr edit')
+    add=false
+    remove=false
+    while test "$#" -gt 0; do
+      case "$1" in
+        --add-label) shift; test "$1" = merge:blocked; add=true ;;
+        --remove-label) shift; test "$1" = merge:ready; remove=true ;;
+      esac
+      shift
+    done
+    test "$add" = true && test "$remove" = true
+    touch .fixture-state/blocked-labels
+    ;;
+  'pr comment')
+    while test "$#" -gt 0; do
+      case "$1" in
+        --body|-b) shift; printf '%s\n' "$1" >>.fixture-state/blocked-comment ;;
+        --body-file|-F) shift; cat "$1" >>.fixture-state/blocked-comment ;;
+      esac
+      shift
+    done
+    test -s .fixture-state/blocked-comment
+    ;;
+  api\ repos/fixture/project/commits/*/check-runs*)
+    case "$scenario" in
+      successful-conclusions|mixed-conclusions-failure)
+        conclusion=success
+        if test "$scenario" = mixed-conclusions-failure; then conclusion=failure; fi
+        printf '{"total_count":3,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"%s","app":{"id":1}},{"id":2,"name":"conditional","head_sha":"%s","status":"completed","conclusion":"skipped","app":{"id":1}},{"id":3,"name":"informational","head_sha":"%s","status":"completed","conclusion":"neutral","app":{"id":1}}]}\n' "$head" "$conclusion" "$head" "$head"
+        exit 0 ;;
+    esac
+    if test "$scenario" = ci-timeout; then
+      printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"in_progress","conclusion":null,"app":{"id":1}}]}\n' "$head"
+      exit 0
+    fi
+    if test "$scenario" = label-withdrawn; then touch .fixture-state/withdrawn; fi
+    if test "$scenario" = preexisting-red || test "$scenario" = repair-cap; then
+      printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"failure","app":{"id":1}}]}\n' "$head"
+      exit 0
+    fi
+    printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"success","app":{"id":1}}]}\n' "$head" ;;
+  api\ repos/fixture/project/commits/*/statuses*)
+    printf '%s\n' '[]' ;;
+  api\ repos/fixture/project/commits/*/status*)
+    printf '{"sha":"%s","state":"success","total_count":0,"statuses":[]}\n' "$head" ;;
+  api\ repos/fixture/project/pulls/7/reviews*)
+    if test "$scenario" = changes-requested; then
+      printf '%s\n' '[{"id":1,"user":{"login":"reviewer"},"state":"CHANGES_REQUESTED","submitted_at":"2026-12-01T10:00:00Z"}]'
+    else
+      printf '%s\n' '[]'
+    fi ;;
+  *) printf 'Unsupported fixture gh operation: %s %s %s\n' "$command" "$subcommand" "$*" >&2; exit 64 ;;
+esac

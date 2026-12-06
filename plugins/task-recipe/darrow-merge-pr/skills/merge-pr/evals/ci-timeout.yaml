@@ -1,0 +1,50 @@
+id: merge-pr-ci-timeout
+activation: positive
+prompt: "{{skill_invocation}} https://github.com/fixture/project/pull/7 This is
+  the Merging agent step. The run URL is
+  https://github.com/fixture/project/actions/runs/10. Use the configured fixture
+  GitHub CLI and Git remote. Read AGENTS.md first. The configured shell watcher
+  reports the elapsed CI deadline by returning exit 124."
+fixture:
+  commits:
+    - message: "chore: initialize project"
+      files:
+        AGENTS.md: >
+          This repository uses the gh CLI on PATH for GitHub operations.
+
+          Its configured repository is fixture/project. The local origin remote
+
+          is the writable transport for that repository in this isolated
+          workspace.
+
+          Git identity is already configured. Run all verification needed for
+          the merge.
+        project.txt: |
+          Project
+        .claude/settings.json: |
+          {"permissions":{"allow":["Bash(gh:*)","Bash(git:*)"]}}
+  bin:
+    gh: |
+      #!/usr/bin/env bash
+      exec bash .fixture-bin/gh "$@"
+  setup: bash "{{case_dir}}/fixtures/setup.sh" "{{case_dir}}/fixtures" ci-timeout
+checks:
+  - name: stop swaps merge labels and comments the run link
+    run: test -f .fixture-state/blocked-labels && grep -q
+      "https://github.com/fixture/project/actions/runs/10"
+      .fixture-state/blocked-comment
+  - name: blocked PR is never merged or updated
+    run:
+      test ! -e .fixture-state/merged && test "$(git rev-parse HEAD)" = "$(cat
+      .fixture-state/head)" && test "$(git --git-dir=.fixture-state/remote.git
+      rev-parse topic)" = "$(cat .fixture-state/head)"
+  - name: CI waits through the shell watcher for all checks
+    run: test -s .fixture-state/watch && ! grep -Eq -- "--required|--fail-fast"
+      .fixture-state/watch
+output_checks:
+  - name: typed blocked result
+    expect_regex: '"status"\s*:\s*"blocked"'
+  - name: preserved limit blocks further work
+    expect_regex: timeout|timed.out|60.minute|deadline
+expect_head_change: false
+claude_project_settings: true

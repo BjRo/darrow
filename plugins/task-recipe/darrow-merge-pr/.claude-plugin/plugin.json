@@ -1,0 +1,7 @@
+{
+  "name": "darrow-merge-pr",
+  "description": "Update one pull request and squash-merge its verified head into the default branch",
+  "version": "0.1.1",
+  "license": "BUSL-1.1",
+  "author": { "name": "Björn Rochel", "email": "bjoern@bjro.de" }
+}

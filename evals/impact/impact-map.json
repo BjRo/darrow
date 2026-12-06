@@ -58,6 +58,15 @@
         "plugins/task-recipe/darrow-ticket-to-pr/LICENSE"
       ],
       "evals": [{ "plugin": "plugins/task-recipe/darrow-ticket-to-pr" }]
+    },
+    "merge-pr": {
+      "plugin": "plugins/task-recipe/darrow-merge-pr",
+      "paths": ["plugins/task-recipe/darrow-merge-pr/**"],
+      "excludePaths": [
+        "plugins/task-recipe/darrow-merge-pr/README.md",
+        "plugins/task-recipe/darrow-merge-pr/LICENSE"
+      ],
+      "evals": [{ "plugin": "plugins/task-recipe/darrow-merge-pr" }]
     }
   },
   "relationships": [

@@ -15,10 +15,11 @@ alone; its README owns its prerequisites, behavior, and safety rules.
 - [Explanation](../plugins/capability/darrow-explanation/README.md): show architecture, ownership, call flow, or state in conversation.
 - [Information Architecture](../plugins/foundation/darrow-information-architecture/README.md): set up or audit agent guidance and host integration, or inspect context usage.
 - [Ticket-to-PR](../plugins/task-recipe/darrow-ticket-to-pr/README.md): explicitly deliver one ticket through a PR and required green CI.
+- [Merge PR](../plugins/task-recipe/darrow-merge-pr/README.md): explicitly update and squash-merge one existing PR after every check passes on its exact head.
 - [Documentation Drift](../plugins/task-recipe/darrow-documentation-drift/README.md): explicitly check documentation against authoritative sources and file verified correction tickets.
 - [Automations for GitHub](../plugins/automation/darrow-automations-github/README.md): set up Artificer, so that labelling an issue `artificer:ready` delivers it as a pull request from GitHub Actions.
 
-These are the eleven entries in the [marketplace manifest](../.claude-plugin/marketplace.json).
+These are the twelve entries in the [marketplace manifest](../.claude-plugin/marketplace.json).
 Matt contains 16 selected skills and pstack contains 33. Their explicit-only
 workflows stay explicit. Ticket-to-PR supplies publication authority and required
 CI to Adaptive Goal, which owns continuation through completion.
@@ -45,7 +46,7 @@ These are responsibilities, not steps every task must traverse.
   It begins only through explicit invocation. Adaptive Goal selects a
   proportionate workflow while the main thread keeps the goal and completion.
 - **Task recipes** package a familiar outcome and permission envelope, then
-  delegate the bounded work. Recipes cover ticket delivery and documentation-drift investigation.
+  execute a procedure or delegate bounded work. Recipes cover ticket delivery, PR merging and documentation-drift investigation.
 - **Automation** admits work under explicit recurring authority. Artificer
   starts a recipe in GitHub Actions when an issue gets the `artificer:ready`
   label. Task recipes and their native owners retain engineering work.
