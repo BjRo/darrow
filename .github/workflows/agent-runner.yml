@@ -264,6 +264,8 @@ jobs:
   documentation-drift:
     if: github.event_name == 'workflow_dispatch' && inputs.documentation-drift
     uses: ./.github/workflows/documentation-drift.yml
+    with:
+      review-proof: true
     permissions:
       contents: read
       issues: read

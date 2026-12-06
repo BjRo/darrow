@@ -1,9 +1,10 @@
 # Validate and enable daily Documentation Drift
 
-The [workflow](../workflows/documentation-drift.yml) scans the default branch
-daily at 06:23 UTC. The committed `SCHEDULED_FILING_ENABLED` gate controls whether
-a scheduled run receives the filing grant. Manual dispatch always validates with
-the read-only Actions token. Artificer admission stays with maintainers.
+The [Documentation Drift workflow](../workflows/documentation-drift.yml) runs
+daily at 06:23 UTC. To run it now, dispatch **Documentation Drift** on the
+default branch. Both triggers use the same scan and filing rules. The committed
+`DRIFT_FILING_ENABLED` gate controls the filing grant. Artificer admission stays
+with maintainers.
 
 ## Hosted review evidence
 
@@ -48,11 +49,11 @@ coverage gaps even when the exact-draft review has completed.
 ## Enable filing
 
 Enable the committed gate in a reviewed change after the hosted run demonstrates
-independent review. With the gate enabled, the daily invocation receives the
-existing `ARTIFICER_GITHUB_TOKEN` and permission to file at most one independently
-deliverable, verified correction in BjRo/darrow. It keeps exact-draft review,
-matching against all open issue bodies, and uncertain-write reconciliation from
-the recipe.
+independent review. With the gate enabled, scheduled and direct manual runs use
+`ARTIFICER_GITHUB_TOKEN` and can file at most one verified correction in
+BjRo/darrow after complete coverage. Both triggers use the recipe's exact-draft
+review, duplicate checks against all open issue bodies, and reconciliation of
+uncertain writes.
 
 The job summary reports the checked revision, full inventory size, confirmed
 issue links, withheld findings and gaps. Complete scans succeed, including zero
