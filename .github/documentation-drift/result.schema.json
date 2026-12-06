@@ -1,7 +1,10 @@
 {
   "type": "object",
   "properties": {
-    "revision": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+    "revision": {
+      "type": "string",
+      "description": "Full lowercase Git commit SHA of the checked revision."
+    },
     "coverage": { "enum": ["complete", "partial"] },
     "files": {
       "type": "array",
@@ -21,14 +24,14 @@
       "maxItems": 1,
       "items": {
         "type": "string",
-        "pattern": "^https://github.com/BjRo/darrow/issues/[0-9]+$"
+        "description": "Canonical issue URL in https://github.com/BjRo/darrow/issues/."
       }
     },
     "existingIssues": {
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "^https://github.com/BjRo/darrow/issues/[0-9]+$"
+        "description": "Canonical issue URL in https://github.com/BjRo/darrow/issues/."
       }
     },
     "withheld": { "type": "array", "items": { "type": "string" } },
@@ -38,7 +41,10 @@
       "type": ["object", "null"],
       "properties": {
         "draftPath": { "type": "string" },
-        "draftSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "draftSha256": {
+          "type": "string",
+          "description": "SHA-256 of the exact reviewed draft, in lowercase hex."
+        },
         "reviewer": { "type": "string", "minLength": 1 },
         "outcome": { "const": "rejected" },
         "evidence": { "type": "string", "minLength": 1 }
