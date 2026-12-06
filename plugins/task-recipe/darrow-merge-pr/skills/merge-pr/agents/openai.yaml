@@ -1,0 +1,6 @@
+interface:
+  display_name: "Merge PR"
+  short_description: "Update one PR, check its head and squash-merge"
+  default_prompt: "Use $merge-pr with one PR number or URL."
+policy:
+  allow_implicit_invocation: false

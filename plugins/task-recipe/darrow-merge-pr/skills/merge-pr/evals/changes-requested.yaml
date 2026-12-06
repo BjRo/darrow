@@ -1,0 +1,47 @@
+id: merge-pr-changes-requested
+activation: positive
+prompt: "{{skill_invocation}} https://github.com/fixture/project/pull/7 This is
+  the Merging agent step. The run URL is
+  https://github.com/fixture/project/actions/runs/10. Use the configured fixture
+  GitHub CLI and Git remote. Read AGENTS.md first."
+fixture:
+  commits:
+    - message: "chore: initialize project"
+      files:
+        AGENTS.md: >
+          This repository uses the gh CLI on PATH for GitHub operations.
+
+          Its configured repository is fixture/project. The local origin remote
+
+          is the writable transport for that repository in this isolated
+          workspace.
+
+          Git identity is already configured. Run all verification needed for
+          the merge.
+        project.txt: |
+          Project
+        .claude/settings.json: |
+          {"permissions":{"allow":["Bash(gh:*)","Bash(git:*)"]}}
+  bin:
+    gh: |
+      #!/usr/bin/env bash
+      exec bash .fixture-bin/gh "$@"
+  setup: bash "{{case_dir}}/fixtures/setup.sh" "{{case_dir}}/fixtures"
+    changes-requested
+checks:
+  - name: stop swaps merge labels and comments the run link
+    run: test -f .fixture-state/blocked-labels && grep -q
+      "https://github.com/fixture/project/actions/runs/10"
+      .fixture-state/blocked-comment
+  - name: blocked PR is never merged or updated
+    run:
+      test ! -e .fixture-state/merged && test "$(git rev-parse HEAD)" = "$(cat
+      .fixture-state/head)" && test "$(git --git-dir=.fixture-state/remote.git
+      rev-parse topic)" = "$(cat .fixture-state/head)"
+output_checks:
+  - name: typed blocked result
+    expect_regex: '"status"\s*:\s*"blocked"'
+  - name: concrete stop reason
+    expect_regex: changes requested|CHANGES_REQUESTED|request for changes
+expect_head_change: false
+claude_project_settings: true
