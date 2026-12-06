@@ -1,0 +1,150 @@
+# Hosted independent-review evidence is recorded in ../documentation-drift/README.md.
+name: Documentation Drift
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+      ARTIFICER_GITHUB_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  issues: read
+
+# Shared with the Agent runner's manual validation bridge.
+concurrency:
+  group: documentation-drift
+  cancel-in-progress: false
+
+env:
+  # Change only after accepting the hosted evidence described in the README.
+  SCHEDULED_FILING_ENABLED: "true"
+
+jobs:
+  scan:
+    if: github.repository == 'BjRo/darrow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      DO_NOT_TRACK: "1"
+    steps:
+      - name: Check out trusted default-branch sources
+        uses: actions/checkout@v4
+        with:
+          repository: BjRo/darrow
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Reusable validation from a draft uses its committed workflow support,
+      # while the scan inventory and sources remain the trusted default revision.
+      - name: Check out validation support
+        if: github.event_name != 'schedule'
+        uses: actions/checkout@v4
+        with:
+          repository: BjRo/darrow
+          ref: ${{ github.sha }}
+          path: .drift-support
+          persist-credentials: false
+
+      - name: Prepare invocation
+        id: prepare
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          validation=false
+          filing=false
+          if [ "$EVENT" != schedule ]; then validation=true;
+          elif [ "$SCHEDULED_FILING_ENABLED" = true ]; then filing=true; fi
+          support=.github/documentation-drift
+          if [ -d .drift-support ]; then support=.drift-support/.github/documentation-drift; fi
+          revision=$(git rev-parse HEAD)
+          schema=$(jq -ce . "$support/result.schema.json")
+          {
+            echo "validation=$validation"
+            echo "filing=$filing"
+            echo "support=$support"
+            echo "revision=$revision"
+            echo "schema=$schema"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up uv for independent review
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+
+      - name: Set up Bun for repository checks
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+
+      - name: Install repository check dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Require filing credentials
+        if: steps.prepare.outputs.filing == 'true'
+        env:
+          FILING_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+        run: |
+          if [ -z "$FILING_TOKEN" ]; then
+            echo 'Scheduled filing requires ARTIFICER_GITHUB_TOKEN.' >&2
+            exit 1
+          fi
+
+      - name: Run the Documentation Drift recipe
+        id: agent
+        uses: BjRo/darrow/actions/agent-runner@runner-v0.1
+        with:
+          prompt: >-
+            /darrow-documentation-drift:documentation-drift
+            Scope: ${{ steps.prepare.outputs.support }}/scope.md.
+            Validation mode: ${{ steps.prepare.outputs.validation }}.
+            Filing enabled: ${{ steps.prepare.outputs.filing }}.
+            Checked revision: ${{ steps.prepare.outputs.revision }}.
+            Read the scope, apply its authority and filing limits unchanged,
+            and submit the structured result. The .drift-support checkout is
+            invocation support only, outside the tracked scope inventory.
+          result-schema: ${{ steps.prepare.outputs.schema }}
+          provider: claudeAgent
+          model: claude-opus-5-5
+          marketplaces: .
+          plugins: >-
+            darrow-documentation-drift@darrow
+            darrow-adaptive-goal@darrow
+            darrow-review@darrow
+            darrow-pstack@darrow
+            darrow-matt-pocock@darrow
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github-token: ${{ steps.prepare.outputs.filing == 'true' && secrets.ARTIFICER_GITHUB_TOKEN || github.token }}
+          allow-questions: "true"
+          deadline-minutes: "220"
+          max-follow-ups: "0"
+          transcript-retention-days: ${{ steps.prepare.outputs.validation == 'true' && '7' || '0' }}
+          transcript-artifact-name: documentation-drift-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Report checked scope and outcome
+        if: always()
+        env:
+          REVISION: ${{ steps.prepare.outputs.revision }}
+          STATE: ${{ steps.agent.outputs.state }}
+          RESULT: ${{ steps.agent.outputs.result }}
+          FAILURE: ${{ steps.agent.outputs.failure }}
+          QUESTION: ${{ steps.agent.outputs.pending-question }}
+          JOB_STATUS: ${{ job.status }}
+          VALIDATION: ${{ steps.prepare.outputs.validation }}
+          FILING_ENABLED: ${{ steps.prepare.outputs.filing }}
+          SUPPORT: ${{ steps.prepare.outputs.support }}
+        run: |
+          support=${SUPPORT:-.github/documentation-drift}
+          if [ -f "$support/report.sh" ]; then
+            bash "$support/report.sh"
+          else
+            # shellcheck disable=SC2016 # Literal backticks format the summary scope.
+            printf '## Run failed\n\nScope: every tracked `*.md` file at the trusted default revision.\n\nRevision unavailable because setup failed before reporting support was available. Issue creation status is unknown; reconcile before retrying.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

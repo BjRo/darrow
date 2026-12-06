@@ -19,6 +19,7 @@ jobs:
           bun-version: 1.3.13
       - run: bun install --frozen-lockfile
       - run: bun run check:docs
+      - run: bash .github/tests/documentation-drift.test.sh
       - run: bun test ./scripts/check-docs.test.ts ./scripts/merging.test.ts
       - run: bun run typecheck
   external:

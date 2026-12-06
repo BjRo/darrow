@@ -1,0 +1,74 @@
+{
+  "type": "object",
+  "properties": {
+    "revision": {
+      "type": "string",
+      "description": "Full lowercase Git commit SHA of the checked revision."
+    },
+    "coverage": { "enum": ["complete", "partial"] },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string" },
+          "status": { "enum": ["checked", "gap"] },
+          "detail": { "type": "string" }
+        },
+        "required": ["path", "status", "detail"],
+        "additionalProperties": false
+      }
+    },
+    "newIssues": {
+      "type": "array",
+      "maxItems": 1,
+      "items": {
+        "type": "string",
+        "description": "Canonical issue URL in https://github.com/BjRo/darrow/issues/."
+      }
+    },
+    "existingIssues": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "description": "Canonical issue URL in https://github.com/BjRo/darrow/issues/."
+      }
+    },
+    "withheld": { "type": "array", "items": { "type": "string" } },
+    "gaps": { "type": "array", "items": { "type": "string" } },
+    "filing": { "enum": ["none", "confirmed", "unknown"] },
+    "reviewProof": {
+      "type": ["object", "null"],
+      "properties": {
+        "draftPath": { "type": "string" },
+        "draftSha256": {
+          "type": "string",
+          "description": "SHA-256 of the exact reviewed draft, in lowercase hex."
+        },
+        "reviewer": { "type": "string", "minLength": 1 },
+        "outcome": { "const": "rejected" },
+        "evidence": { "type": "string", "minLength": 1 }
+      },
+      "required": [
+        "draftPath",
+        "draftSha256",
+        "reviewer",
+        "outcome",
+        "evidence"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "revision",
+    "coverage",
+    "files",
+    "newIssues",
+    "existingIssues",
+    "withheld",
+    "gaps",
+    "filing",
+    "reviewProof"
+  ],
+  "additionalProperties": false
+}

@@ -21,6 +21,11 @@ on:
       - .github/workflows/agent-runner.yml
       - .github/workflows/agent-runner-release.yml
   workflow_dispatch:
+    inputs:
+      documentation-drift:
+        description: Run only the full Documentation Drift recipe with read-only draft review proof.
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       hosted:
@@ -42,7 +47,7 @@ jobs:
   hosted:
     if: >-
       inputs.hosted ||
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.documentation-drift) ||
       (github.event_name == 'pull_request' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
        contains(github.event.pull_request.labels.*.name, 'agent-runner:hosted-evidence'))
@@ -255,3 +260,12 @@ jobs:
           test "$SCHEMA_STATE" = failed
           test "$PROVIDER_OUTCOME" = failure
           case $PROVIDER_FAILURE in "unsupported provider: codex"*) ;; *) exit 1 ;; esac
+
+  documentation-drift:
+    if: github.event_name == 'workflow_dispatch' && inputs.documentation-drift
+    uses: ./.github/workflows/documentation-drift.yml
+    permissions:
+      contents: read
+      issues: read
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
