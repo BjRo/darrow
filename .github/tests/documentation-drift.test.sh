@@ -88,10 +88,31 @@ grep -q '^## Complete scan' "$GITHUB_STEP_SUMMARY"
 echo 'complete read-only validation with rejected draft evidence passes'
 # These literal assertions cover the public invocation configuration.
 workflow="$root/.github/workflows/documentation-drift.yml"
+awk '
+  /^      - name: Prepare invocation$/ { step = 1; next }
+  step && /^      - name: / { exit }
+  step && /^        run: \|$/ { script = 1; next }
+  script { sub(/^          /, ""); print }
+' "$workflow" > "$work/prepare.sh"
+mkdir -p .github/documentation-drift .drift-support/.github/documentation-drift
+cp "$root/.github/documentation-drift/result.schema.json" .github/documentation-drift/
+cp .github/documentation-drift/result.schema.json .drift-support/.github/documentation-drift/
+prepare_invocation() {
+  : > "$work/output"
+  EVENT="$1" REVIEW_PROOF="$2" DRIFT_FILING_ENABLED=true GITHUB_OUTPUT="$work/output" \
+    bash -e "$work/prepare.sh"
+  grep -Fxq "validation=$2" "$work/output"
+  grep -Fxq "filing=$3" "$work/output"
+  grep -Fxq "support=$4" "$work/output"
+}
+prepare_invocation workflow_dispatch false true .github/documentation-drift
+prepare_invocation schedule false true .github/documentation-drift
+prepare_invocation workflow_dispatch true false .drift-support/.github/documentation-drift
+grep -Fq 'review-proof: true' "$root/.github/workflows/agent-runner.yml"
 for setting in 'group: documentation-drift' 'cancel-in-progress: false' \
   'BjRo/darrow/actions/agent-runner@runner-v0.1' 'darrow-documentation-drift@darrow' \
   'darrow-adaptive-goal@darrow' 'darrow-review@darrow' 'persist-credentials: false' \
-  'issues: read' 'allow-questions:' 'FILING_TOKEN:' 'SCHEDULED_FILING_ENABLED: "true"'; do
+  'issues: read' 'allow-questions:' 'FILING_TOKEN:' 'DRIFT_FILING_ENABLED: "true"'; do
   grep -Fq "$setting" "$workflow"
 done
 echo 'workflow invocation retains runner, recipe, review, read-only gate and single-scan contracts'

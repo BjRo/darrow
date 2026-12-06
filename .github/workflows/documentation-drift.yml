@@ -6,6 +6,11 @@ on:
     - cron: "23 6 * * *"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      review-proof:
+        description: Run the Agent runner's read-only draft review proof.
+        type: boolean
+        required: true
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
@@ -23,11 +28,13 @@ concurrency:
 
 env:
   # Change only after accepting the hosted evidence described in the README.
-  SCHEDULED_FILING_ENABLED: "true"
+  DRIFT_FILING_ENABLED: "true"
 
 jobs:
   scan:
-    if: github.repository == 'BjRo/darrow'
+    if: >-
+      github.repository == 'BjRo/darrow' &&
+      (inputs.review-proof || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
@@ -44,7 +51,7 @@ jobs:
       # Reusable validation from a draft uses its committed workflow support,
       # while the scan inventory and sources remain the trusted default revision.
       - name: Check out validation support
-        if: github.event_name != 'schedule'
+        if: inputs.review-proof
         uses: actions/checkout@v4
         with:
           repository: BjRo/darrow
@@ -55,18 +62,19 @@ jobs:
       - name: Prepare invocation
         id: prepare
         env:
-          EVENT: ${{ github.event_name }}
+          REVIEW_PROOF: ${{ inputs.review-proof && 'true' || 'false' }}
         run: |
-          validation=false
           filing=false
-          if [ "$EVENT" != schedule ]; then validation=true;
-          elif [ "$SCHEDULED_FILING_ENABLED" = true ]; then filing=true; fi
           support=.github/documentation-drift
-          if [ -d .drift-support ]; then support=.drift-support/.github/documentation-drift; fi
+          if [ "$REVIEW_PROOF" = true ]; then
+            support=.drift-support/$support
+          elif [ "$DRIFT_FILING_ENABLED" = true ]; then
+            filing=true
+          fi
           revision=$(git rev-parse HEAD)
           schema=$(jq -ce . "$support/result.schema.json")
           {
-            echo "validation=$validation"
+            echo "validation=$REVIEW_PROOF"
             echo "filing=$filing"
             echo "support=$support"
             echo "revision=$revision"
@@ -92,7 +100,7 @@ jobs:
           FILING_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
         run: |
           if [ -z "$FILING_TOKEN" ]; then
-            echo 'Scheduled filing requires ARTIFICER_GITHUB_TOKEN.' >&2
+            echo 'Documentation Drift filing requires ARTIFICER_GITHUB_TOKEN.' >&2
             exit 1
           fi
 

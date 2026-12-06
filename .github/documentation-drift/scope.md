@@ -22,11 +22,10 @@ uncertain creation. Each issue covers one independently deliverable correction.
 File only after complete coverage. Withhold unverified or uncleared drafts.
 Artificer admission remains a maintainer decision; filing grants no admission.
 
-Scheduled filing, when the committed workflow gate is enabled after hosted proof,
-grants standing permission to create at most one verified correction issue in
-BjRo/darrow per run. Count uncertain creates against that limit and reconcile
-before retrying. Report confirmed new and existing links, withheld findings,
-coverage and review gaps, and unresolved creation status.
+When the invocation says filing is enabled, you may create at most one verified
+correction issue in BjRo/darrow. Count uncertain creates against that limit and
+reconcile before retrying. Report confirmed new and existing links, withheld
+findings, coverage and review gaps, and unresolved creation status.
 
 When filing is disabled, tracker access is read-only. Create no issues, comments,
 labels, pull requests, commits or pushes. Keep the full tracked inventory.
