@@ -56,7 +56,9 @@ that tool.
 
 A current green PR takes the fast path. Otherwise the agent merges the default
 branch into the PR branch, resolves in-scope conflicts and waits for every check
-on the exact pushed head. The run allows three attempts and two repairs of
+on the exact pushed head. Completed check runs follow GitHub's successful
+conclusions: `success`, `skipped` and `neutral`. Commit statuses must be
+`success`; any other failed or pending check still blocks. The run allows three attempts and two repairs of
 failures proved to come from its updates. CI waiting shares a 60-minute limit.
 Stops replace `merge:ready` with `merge:blocked` and comment the reason and run
 link when supplied. Pushed commits remain in place.

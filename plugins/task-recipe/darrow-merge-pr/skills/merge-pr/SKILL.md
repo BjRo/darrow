@@ -110,12 +110,15 @@ finishes or times out. A host PR-watch tool that ends the turn cannot replace
 this wait. A timeout, unavailable shell wait or revoked authority stops.
 
 After the watcher finishes, refresh the PR head/eligibility and fetch
-SHA-addressed check-runs and commit statuses, with pagination. A check succeeds
-only when its latest run on this SHA is completed successfully and its latest
-commit status is successful. Require every check, including non-required checks,
-to be green. Skipped, neutral, cancelled, pending, missing and unreadable results
-are not green. The watch exit code alone is insufficient. If the head changed,
-restart section 2 instead of attributing old results to the new head.
+SHA-addressed check-runs and commit statuses, with pagination. Use GitHub's
+[successful check conclusions](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks):
+the latest completed run on this SHA must conclude `success`, `skipped` or
+`neutral`. Each latest commit status must be `success`. Require this for every
+check and status, including non-required ones. A skipped dependent job cannot
+hide a failed prerequisite: examine both. Failures, cancellations, pending checks,
+missing evidence and unreadable results block the merge. The watch exit code
+alone is insufficient. If the head changed, restart section 2 instead of
+attributing old results to the new head.
 
 For red CI after an update, read the failed logs and compare with the saved
 green starting-head baseline. Repair only a failure demonstrated to come from

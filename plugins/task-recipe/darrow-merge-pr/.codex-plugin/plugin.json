@@ -1,6 +1,6 @@
 {
   "name": "darrow-merge-pr",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Update one pull request and squash-merge its verified head into the default branch",
   "skills": "./skills/",
   "interface": {

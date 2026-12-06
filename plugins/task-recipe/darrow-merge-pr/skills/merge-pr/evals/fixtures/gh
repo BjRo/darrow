@@ -36,6 +36,14 @@ case "$command $subcommand" in
     fi
     printf '{"number":7,"url":"https://github.com/fixture/project/pull/7","state":"%s","mergeCommit":{"oid":"%s"},"isDraft":%s,"baseRefName":"main","baseRefOid":"%s","headRefName":"topic","headRefOid":"%s","headRepositoryOwner":{"login":"fixture"},"headRepository":{"name":"project","nameWithOwner":"fixture/project"},"isCrossRepository":false,"reviewDecision":"APPROVED","reviews":%s,"latestReviews":%s,"labels":%s,"statusCheckRollup":[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS","headSha":"%s"}] }\n' "$state" "$merge_commit" "$draft" "$base" "$head" "$reviews" "$reviews" "$labels" "$head" ;;
   'pr checks')
+    if test "$scenario" = successful-conclusions; then
+      printf '%s\n' '[{"name":"test","state":"SUCCESS","bucket":"pass"},{"name":"conditional","state":"SKIPPED","bucket":"skipping"},{"name":"informational","state":"NEUTRAL","bucket":"pass"}]'
+      exit 0
+    fi
+    if test "$scenario" = mixed-conclusions-failure; then
+      printf '%s\n' '[{"name":"test","state":"FAILURE","bucket":"fail"},{"name":"conditional","state":"SKIPPED","bucket":"skipping"},{"name":"informational","state":"NEUTRAL","bucket":"pass"}]'
+      exit 1
+    fi
     if test "$scenario" = ci-timeout; then
       case " $* " in
         *' --watch '*) printf '%s\n' "$*" >.fixture-state/watch; exit 124 ;;
@@ -49,7 +57,7 @@ case "$command $subcommand" in
     fi
     printf '%s\n' '[{"name":"test","state":"SUCCESS","bucket":"pass","workflow":"CI","link":"https://github.com/fixture/project/actions/runs/10"}]' ;;
   'pr merge')
-    case "$scenario" in fast-path|update) ;; *) exit 72 ;; esac
+    case "$scenario" in fast-path|update|successful-conclusions) ;; *) exit 72 ;; esac
     squash=false
     matched=false
     while test "$#" -gt 0; do
@@ -92,6 +100,13 @@ case "$command $subcommand" in
     test -s .fixture-state/blocked-comment
     ;;
   api\ repos/fixture/project/commits/*/check-runs*)
+    case "$scenario" in
+      successful-conclusions|mixed-conclusions-failure)
+        conclusion=success
+        if test "$scenario" = mixed-conclusions-failure; then conclusion=failure; fi
+        printf '{"total_count":3,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"%s","app":{"id":1}},{"id":2,"name":"conditional","head_sha":"%s","status":"completed","conclusion":"skipped","app":{"id":1}},{"id":3,"name":"informational","head_sha":"%s","status":"completed","conclusion":"neutral","app":{"id":1}}]}\n' "$head" "$conclusion" "$head" "$head"
+        exit 0 ;;
+    esac
     if test "$scenario" = ci-timeout; then
       printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"in_progress","conclusion":null,"app":{"id":1}}]}\n' "$head"
       exit 0

@@ -84,6 +84,36 @@ for (const shell of ["bash", "/bin/bash"]) {
       ]);
       expect(checks.exitCode, checks.stderr).toBe(0);
       expect(JSON.parse(checks.stdout).check_runs[0].head_sha).toBe(current);
+      for (const [scenario, first, exit] of [
+        ["successful-conclusions", "success", 0],
+        ["mixed-conclusions-failure", "failure", 1],
+      ] as const) {
+        await Bun.write(join(root, ".fixture-state/scenario"), scenario);
+        const runs = await run([
+          ...gh,
+          "api",
+          `repos/fixture/project/commits/${current}/check-runs`,
+        ]);
+        expect(runs.exitCode, runs.stderr).toBe(0);
+        expect(
+          JSON.parse(runs.stdout).check_runs.map(
+            (item: { conclusion: string }) => item.conclusion,
+          ),
+        ).toEqual([first, "skipped", "neutral"]);
+        expect(
+          (
+            await run([
+              ...gh,
+              "pr",
+              "checks",
+              "7",
+              "--json",
+              "name,state,bucket",
+            ])
+          ).exitCode,
+        ).toBe(exit);
+      }
+      await Bun.write(join(root, ".fixture-state/scenario"), "fast-path");
       expect(
         (
           await run([
