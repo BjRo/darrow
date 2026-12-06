@@ -1,5 +1,4 @@
-# Filing stays disabled until a hosted validation run proves independent review.
-# See ../documentation-drift/README.md for the proof and activation procedure.
+# Hosted independent-review evidence is recorded in ../documentation-drift/README.md.
 name: Documentation Drift
 
 on:
@@ -24,7 +23,7 @@ concurrency:
 
 env:
   # Change only after accepting the hosted evidence described in the README.
-  SCHEDULED_FILING_ENABLED: "false"
+  SCHEDULED_FILING_ENABLED: "true"
 
 jobs:
   scan:
@@ -78,6 +77,14 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.13"
+
+      - name: Set up Bun for repository checks
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+
+      - name: Install repository check dependencies
+        run: bun install --frozen-lockfile
 
       - name: Require filing credentials
         if: steps.prepare.outputs.filing == 'true'

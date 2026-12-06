@@ -8,9 +8,11 @@ only after assessing every claim; use `gap` with the unresolved evidence otherwi
 Verify current policy against repository guidance and accepted ADRs, behavior
 against owning skills and schemas, identity against manifests, and implementation
 facts against code and tests. Use this checkout for current repository sources.
-Assess historical claims at their relevant revision, templates against their
-intended use, and fixtures against their test purpose. Unavailable evidence is a
-coverage gap. Preserve supported history and accepted ADRs.
+Read authoritative external documentation when a claim depends on facts outside
+the checkout. Assess historical claims at their relevant revision, templates
+against their intended use, and fixtures against their test purpose. Mark affected
+files as `gap` when evidence is unavailable. Preserve supported history and
+accepted ADRs.
 
 Invoke the actual `/darrow-documentation-drift:documentation-drift` recipe with
 this scope. Adaptive Goal and Independent Review must be available. Keep the

@@ -91,7 +91,7 @@ workflow="$root/.github/workflows/documentation-drift.yml"
 for setting in 'group: documentation-drift' 'cancel-in-progress: false' \
   'BjRo/darrow/actions/agent-runner@runner-v0.1' 'darrow-documentation-drift@darrow' \
   'darrow-adaptive-goal@darrow' 'darrow-review@darrow' 'persist-credentials: false' \
-  'issues: read' 'allow-questions:' 'FILING_TOKEN:' 'SCHEDULED_FILING_ENABLED: "false"'; do
+  'issues: read' 'allow-questions:' 'FILING_TOKEN:' 'SCHEDULED_FILING_ENABLED: "true"'; do
   grep -Fq "$setting" "$workflow"
 done
 echo 'workflow invocation retains runner, recipe, review, read-only gate and single-scan contracts'
