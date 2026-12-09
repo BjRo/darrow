@@ -20,7 +20,8 @@ alone; its README owns its prerequisites, behavior, and safety rules.
 - [Automations for GitHub](../plugins/automation/darrow-automations-github/README.md): set up Artificer, so that labelling an issue `artificer:ready` delivers it as a pull request from GitHub Actions.
 
 These are the twelve entries in the [marketplace manifest](../.claude-plugin/marketplace.json).
-Matt contains 16 selected skills and pstack contains 33. Their explicit-only
+Matt contains 16 selected skills. pstack contains 10 skills, including
+`principles-first`, which applies 24 bundled principles. Their explicit-only
 workflows stay explicit. Ticket-to-PR supplies publication authority and required
 CI to Adaptive Goal, which owns continuation through completion.
 Review is independently usable; acceptance also needs criterion-specific evidence.
