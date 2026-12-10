@@ -163,8 +163,24 @@ the review report and reviewed SHA. The typed result has `status: blocked`, a
 non-null `prUrl` and a one-line `blocker`. It does not count as delivered or wait
 for CI. The job stays red, comments "Artificer blocked" with the blocker and draft
 URL, and removes `artificer:claimed`. A `blocked` result without a PR URL is an
-agent error. Before implementation, `launch_required` reports `failed`; a
-readiness question keeps exit 2.
+agent error. Before implementation, `launch_required` reports `failed`.
+
+Artificer runs the Agent runner with questions turned off: the workflow does
+not set `allow-questions`, whose default is `false`. A readiness question
+before implementation therefore does not end the run as `waiting`, and no pull
+request exists. Instead the issue gets one of these `Artificer failed:`
+comments:
+
+- "the agent returned no result" or "the agent returned no result after N CI
+  round(s)", when no typed result arrives;
+- "the agent reported failed", followed by the result's `blocker` when it has
+  one;
+- "agent error: blocked result requires a pull request", when the agent
+  returns `blocked` with its question but no pull request.
+
+Find the question text in the `blocker` of a "the agent reported failed"
+comment, in the job log, or in the uploaded transcripts when
+`ARTIFICER_TRANSCRIPT_DAYS` is above 0.
 
 After a failed run, the issue has a comment with the reason, the run link and
 any pull request the run opened. The workflow removes `artificer:claimed`, so
@@ -236,18 +252,27 @@ the issue has neither Artificer label.
 - **"Artificer did not start".** A limit variable has a value the workflow
   refuses. The comment names it. Correct the variable, then apply the label
   again.
-- **"the agent asked a question that no one can answer during a run".** The
-  comment quotes the question, often a readiness gap. Answer it on the issue,
-  then apply the label again.
-- **"the agent returned no result after N CI round(s)".** Every allowed CI
-  round ended without a result. Review the pull request and its checks. Raise
-  `ARTIFICER_MAX_FOLLOW_UPS`, up to 5, if the recipe needs more rounds.
+- **"the agent asked a question that no one can answer during a run".** This
+  comment appears only in workflows that set `allow-questions: true`; the
+  shipped workflow leaves questions off. The comment quotes the question, often
+  a readiness gap. Answer it on the issue, then apply the label again.
+- **"the agent returned no result" or "the agent returned no result after N CI
+  round(s)".** The agent ended without a typed result, before CI or after
+  every allowed CI round. If a pull request exists, review it and its checks,
+  and raise `ARTIFICER_MAX_FOLLOW_UPS`, up to 5, if the recipe needs more
+  rounds. If no pull request exists, the agent may have stopped before
+  implementation with a readiness question. Check the job log, or the
+  transcripts when enabled, for the question. Answer it on the issue, then
+  apply `artificer:ready` again.
 - **"Artificer blocked".** Read the draft PR's `Blocked` section for the
   acceptance gap, review report and reviewed SHA. Close or finish the draft
   before applying `artificer:ready` again.
 - **"agent error: blocked result requires a pull request".** The agent returned
-  an invalid result. Inspect the job log and reconcile any branch before
-  retrying. Stops before implementation must report `failed`.
+  `blocked` without a pull request. Stops before implementation should report
+  `failed`, but with questions off an agent may return `blocked` with its
+  readiness question instead. No pull request exists to review. Check the job
+  log, or the transcripts when enabled, for the question. Answer it on the
+  issue, reconcile any branch, then apply `artificer:ready` again.
 - **"the agent run failed: …".** The Agent runner failed, for example because
   the session deadline passed or T3 did not start. The comment gives the
   runner's reason. A deadline failure means the recipe needs more time: raise
