@@ -59,9 +59,9 @@ the marketplaces and plugins named in the workflow. T3 Code is a command-line
 layer that starts an agent session in a chosen harness and returns its result. Your
 repository's own checks need their toolchain on the runner. Each setup proposes
 toolchain steps in a marked block of its workflow and asks you how to install
-tools that the runner does not provide. Artificer setup also installs the
-repository's Git hooks and their dependencies; Documentation Drift makes no
-commits and needs none.
+tools that the runner does not provide. Artificer setup also proposes steps that
+install the repository's Git hook dependencies and enable its hooks on the
+runner; Documentation Drift makes no commits and needs none.
 
 ## Installation
 
