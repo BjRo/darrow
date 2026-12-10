@@ -1,0 +1,4 @@
+interface:
+  display_name: "Setup Documentation Drift"
+  short_description: "Install the daily Documentation Drift workflow"
+  default_prompt: "Use $setup-documentation-drift to set up Documentation Drift in this repository."

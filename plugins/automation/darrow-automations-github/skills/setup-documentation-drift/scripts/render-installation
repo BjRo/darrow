@@ -1,0 +1,434 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # sed expressions match literal ${{ }} text
+# Install or reconfigure the Documentation Drift workflow in the current Git
+# repository from the bundled assets. Commits nothing.
+#
+#   render-installation inspect
+#   render-installation plan  [options]
+#   render-installation write [options] [--replace | --replace-unfamiliar]
+#
+# Files: .github/workflows/documentation-drift.yml and, in
+# .github/documentation-drift/, scope.md, result.schema.json and report.sh.
+#
+# inspect prints "installation: none", "familiar" or "unfamiliar", then the
+# current settings of a familiar installation as "<key>: <value>" lines.
+# plan prints the unified diff that write would apply and changes nothing.
+# write creates missing files. It refuses with exit 1 and prints the diff when
+# an existing file would change, unless --replace approves that diff. An
+# existing workflow that inspect calls unfamiliar needs --replace-unfamiliar.
+#
+# Options (each defaults to the existing installation, else the template):
+#   --schedule "<cron>"          five-field cron schedule in UTC
+#   --filing true|false          let a complete scan file one issue
+#   --claude-secret <name>       secret holding the Claude login token
+#   --github-secret <name>       secret holding the filing GitHub token
+#   --runner <owner/repo/actions/agent-runner@ref>
+#   --model <model>              --marketplaces "<source>..."
+#   --plugins "<name@marketplace>..."
+#   --timeout <minutes>          --deadline <minutes>
+#   --transcript-days <days>     0 uploads no transcripts
+#   --toolchain <steps-file>     steps at column 0, starting with "- name:"
+#   --reset-scope                replace scope.md with the bundled default
+#
+# A rerun keeps the existing toolchain block and scope.md unless --toolchain
+# or --reset-scope is given. A changed Agent runner reference prints a
+# "notice:" line.
+#
+# Exit codes: 0 done, 1 refused (approval needed, no repository, unreadable
+# assets), 2 invalid input.
+set -euo pipefail
+
+usage() { sed -n '3,38s/^# \{0,1\}//p' "$0"; }
+invalid() {
+  echo "error: $*" >&2
+  exit 2
+}
+refuse() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+[ $# -gt 0 ] || invalid "give a command: inspect, plan or write"
+command=$1
+shift
+case $command in
+  inspect | plan | write) ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  *) invalid "unknown command: $command (use inspect, plan or write)" ;;
+esac
+
+o_schedule='' o_filing='' o_claude='' o_github='' o_runner='' o_model='' o_marketplaces='' o_plugins=''
+o_timeout='' o_deadline='' o_days='' o_toolchain='' reset_scope=0 replace=0 replace_unfamiliar=0
+given_marketplaces=0 given_plugins=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --schedule | --filing | --claude-secret | --github-secret | --runner | --model | --marketplaces | --plugins | \
+      --timeout | --deadline | --transcript-days | --toolchain)
+      [ $# -ge 2 ] || invalid "$1 needs a value"
+      case $1 in
+        --schedule) o_schedule=$2 ;;
+        --filing) o_filing=$2 ;;
+        --claude-secret) o_claude=$2 ;;
+        --github-secret) o_github=$2 ;;
+        --runner) o_runner=$2 ;;
+        --model) o_model=$2 ;;
+        --marketplaces) o_marketplaces=$2 given_marketplaces=1 ;;
+        --plugins) o_plugins=$2 given_plugins=1 ;;
+        --timeout) o_timeout=$2 ;;
+        --deadline) o_deadline=$2 ;;
+        --transcript-days) o_days=$2 ;;
+        --toolchain) o_toolchain=$2 ;;
+      esac
+      shift 2
+      ;;
+    --reset-scope) reset_scope=1 && shift ;;
+    --replace) replace=1 && shift ;;
+    --replace-unfamiliar) replace_unfamiliar=1 && shift ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *) invalid "unknown option: $1" ;;
+  esac
+done
+if [ "$command" = inspect ] && [ -n "$o_schedule$o_filing$o_claude$o_github$o_runner$o_model$o_marketplaces$o_plugins$o_timeout$o_deadline$o_days$o_toolchain" ]; then
+  invalid "inspect takes no options"
+fi
+
+# Split a list on whitespace without glob expansion and join it with single
+# spaces.
+normalize() {
+  local item joined=
+  set -f
+  # shellcheck disable=SC2086 # split on whitespace on purpose
+  for item in $1; do joined="$joined${joined:+ }$item"; done
+  set +f
+  printf '%s' "$joined"
+}
+o_marketplaces=$(normalize "$o_marketplaces")
+o_plugins=$(normalize "$o_plugins")
+[ "$given_marketplaces" -eq 0 ] || [ -n "$o_marketplaces" ] || invalid "--marketplaces needs at least one source"
+[ "$given_plugins" -eq 0 ] || [ -n "$o_plugins" ] || invalid "--plugins needs at least one plugin"
+case $o_toolchain in
+  "" | /*) ;;
+  *) o_toolchain="$(pwd -P)/$o_toolchain" ;;
+esac
+
+assets="$(cd "$(dirname "$0")/.." && pwd -P)/assets"
+for asset in documentation-drift.yml scope.md result.schema.json report.sh; do
+  [ -r "$assets/$asset" ] || refuse "cannot read the bundled asset: $assets/$asset"
+done
+template="$assets/documentation-drift.yml"
+
+top=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "not inside a Git repository: $(pwd -P)"
+top=$(cd "$top" && pwd -P)
+workflow="$top/.github/workflows/documentation-drift.yml"
+support="$top/.github/documentation-drift"
+
+# Read the managed settings of a workflow into P_* variables. Returns 1 when
+# any setting is missing, repeated or inconsistent: an unfamiliar workflow.
+one() { # file sed-expression
+  local found
+  found=$(sed -n "$2" "$1")
+  [ -n "$found" ] && [ "$(printf '%s\n' "$found" | wc -l | tr -d ' ')" = 1 ] || return 1
+  printf '%s' "$found"
+}
+parse() {
+  local file=$1 token markers
+  P_SCHEDULE=$(one "$file" 's/^    - cron: "\([^"]*\)"$/\1/p') || return 1
+  P_FILING=$(one "$file" 's/^  DRIFT_FILING_ENABLED: "\([a-z]*\)"$/\1/p') || return 1
+  P_MODEL=$(one "$file" 's/^  DRIFT_MODEL: \([^ ]*\)$/\1/p') || return 1
+  P_MARKETPLACES=$(one "$file" 's/^  DRIFT_MARKETPLACES: \(.*[^ ]\) *$/\1/p') || return 1
+  P_DEADLINE=$(one "$file" 's/^  DRIFT_DEADLINE_MINUTES: "\([0-9]*\)"$/\1/p') || return 1
+  P_DAYS=$(one "$file" 's/^  DRIFT_TRANSCRIPT_DAYS: "\([0-9]*\)"$/\1/p') || return 1
+  P_TIMEOUT=$(one "$file" 's/^    timeout-minutes: \([0-9]*\)$/\1/p') || return 1
+  P_CLAUDE=$(one "$file" 's/^          claude-code-oauth-token: \${{ secrets\.\([A-Za-z0-9_]*\) }}$/\1/p') || return 1
+  P_GITHUB=$(one "$file" 's/^          FILING_TOKEN: \${{ secrets\.\([A-Za-z0-9_]*\) }}$/\1/p') || return 1
+  token=$(one "$file" "s/^          github-token: \${{ steps\.prepare\.outputs\.filing == 'true' && secrets\.\([A-Za-z0-9_]*\) || github\.token }}$/\1/p") || return 1
+  [ "$token" = "$P_GITHUB" ] || return 1
+  P_RUNNER=$(one "$file" 's/^        uses: \([^ ]*\/actions\/agent-runner@[^ ]*\)$/\1/p') || return 1
+  P_PLUGINS=$(awk '
+    /^  DRIFT_PLUGINS: >-$/ { inside = 1; blocks++; next }
+    inside && /^    [^ ]/ { sub(/^ +/, ""); sub(/ +$/, ""); printf "%s%s", sep, $0; sep = " "; next }
+    { inside = 0 }
+    END { if (blocks != 1) exit 3 }
+  ' "$file") || return 1
+  [ -n "$P_PLUGINS" ] || return 1
+  markers=$(awk '
+    /^      # >>> documentation drift toolchain >>>$/ { s++; if (inside) bad = 1; inside = 1; next }
+    /^      # <<< documentation drift toolchain <<<$/ { e++; if (!inside) bad = 1; inside = 0; next }
+    END { print (s == 1 && e == 1 && !bad) ? "ok" : "bad" }
+  ' "$file")
+  [ "$markers" = ok ] || return 1
+}
+toolchain_block() {
+  awk '
+    /^      # >>> documentation drift toolchain >>>$/ { inside = 1; next }
+    /^      # <<< documentation drift toolchain <<<$/ { inside = 0; next }
+    inside { print }
+  ' "$1"
+}
+
+parse "$template" || refuse "the bundled template lacks its managed settings: $template"
+T_SCHEDULE=$P_SCHEDULE T_FILING=$P_FILING T_MODEL=$P_MODEL T_MARKETPLACES=$P_MARKETPLACES T_DEADLINE=$P_DEADLINE
+T_DAYS=$P_DAYS T_TIMEOUT=$P_TIMEOUT T_CLAUDE=$P_CLAUDE T_GITHUB=$P_GITHUB T_RUNNER=$P_RUNNER T_PLUGINS=$P_PLUGINS
+
+state=none
+if [ -e "$workflow" ]; then
+  [ -f "$workflow" ] && [ -r "$workflow" ] || refuse "cannot read the existing workflow: $workflow"
+  if parse "$workflow"; then state=familiar; else state=unfamiliar; fi
+fi
+
+if [ "$command" = inspect ]; then
+  echo "installation: $state"
+  if [ "$state" != none ]; then echo "workflow: $workflow"; fi
+  if [ "$state" = familiar ]; then
+    echo "schedule: $P_SCHEDULE"
+    echo "filing: $P_FILING"
+    echo "claude-secret: $P_CLAUDE"
+    echo "github-secret: $P_GITHUB"
+    echo "runner: $P_RUNNER"
+    echo "model: $P_MODEL"
+    echo "marketplaces: $P_MARKETPLACES"
+    echo "plugins: $P_PLUGINS"
+    echo "timeout: $P_TIMEOUT"
+    echo "deadline: $P_DEADLINE"
+    echo "transcript-days: $P_DAYS"
+    if [ "$(toolchain_block "$workflow")" = "$(toolchain_block "$template")" ]; then
+      echo "toolchain: example"
+    else
+      echo "toolchain: custom"
+    fi
+  fi
+  if [ "$state" != none ] || [ -e "$support" ]; then
+    for file in scope.md result.schema.json report.sh; do
+      key=${file%%.*}
+      [ "$file" = scope.md ] && key=scope
+      [ "$file" = result.schema.json ] && key=schema
+      [ "$file" = report.sh ] && key=reporter
+      if [ ! -e "$support/$file" ]; then
+        echo "$key: missing"
+      elif [ "$file" = scope.md ] || ! cmp -s "$support/$file" "$assets/$file"; then
+        if [ "$file" = scope.md ]; then echo "$key: present"; else echo "$key: differs from the bundled version"; fi
+      else
+        echo "$key: current"
+      fi
+    done
+  fi
+  exit 0
+fi
+
+# Defaults: the existing familiar installation, else the template.
+if [ "$state" = familiar ]; then
+  D_SCHEDULE=$P_SCHEDULE D_FILING=$P_FILING D_MODEL=$P_MODEL D_MARKETPLACES=$P_MARKETPLACES D_DEADLINE=$P_DEADLINE
+  D_DAYS=$P_DAYS D_TIMEOUT=$P_TIMEOUT D_CLAUDE=$P_CLAUDE D_GITHUB=$P_GITHUB D_RUNNER=$P_RUNNER D_PLUGINS=$P_PLUGINS
+else
+  D_SCHEDULE=$T_SCHEDULE D_FILING=$T_FILING D_MODEL=$T_MODEL D_MARKETPLACES=$T_MARKETPLACES D_DEADLINE=$T_DEADLINE
+  D_DAYS=$T_DAYS D_TIMEOUT=$T_TIMEOUT D_CLAUDE=$T_CLAUDE D_GITHUB=$T_GITHUB D_RUNNER=$T_RUNNER D_PLUGINS=$T_PLUGINS
+fi
+schedule=${o_schedule:-$D_SCHEDULE}
+filing=${o_filing:-$D_FILING}
+claude=${o_claude:-$D_CLAUDE}
+github=${o_github:-$D_GITHUB}
+runner=${o_runner:-$D_RUNNER}
+model=${o_model:-$D_MODEL}
+marketplaces=${o_marketplaces:-$D_MARKETPLACES}
+plugins=${o_plugins:-$D_PLUGINS}
+timeout=${o_timeout:-$D_TIMEOUT}
+deadline=${o_deadline:-$D_DEADLINE}
+days=${o_days:-$D_DAYS}
+
+# Values land in YAML scalars and GitHub expressions, so allow only
+# characters that cannot end them.
+cron_pattern='^[A-Za-z0-9*/,-]+( [A-Za-z0-9*/,-]+){4}$'
+[[ "$schedule" =~ $cron_pattern ]] || invalid "invalid --schedule: '$schedule' (use five cron fields, such as '23 6 * * *')"
+case $filing in true | false) ;; *) invalid "invalid --filing: '$filing' (use true or false)" ;; esac
+secret_pattern='^[A-Za-z_][A-Za-z0-9_]*$'
+for secret in "$claude" "$github"; do
+  [[ "$secret" =~ $secret_pattern ]] || invalid "invalid secret name: '$secret' (use letters, digits and underscores)"
+  case $(printf '%s' "$secret" | tr '[:lower:]' '[:upper:]') in
+    GITHUB_*) invalid "invalid secret name: '$secret' (GitHub reserves the GITHUB_ prefix)" ;;
+  esac
+done
+[ "$claude" != "$github" ] || invalid "the Claude and GitHub token secrets must have different names"
+runner_pattern='^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/actions/agent-runner@[A-Za-z0-9._/-]+$'
+[[ "$runner" =~ $runner_pattern ]] || invalid "invalid --runner: '$runner' (use <owner>/<repo>/actions/agent-runner@<ref>)"
+model_pattern='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+[[ "$model" =~ $model_pattern ]] || invalid "invalid --model: '$model'"
+number_pattern='^[0-9]+$'
+for pair in "timeout:$timeout" "deadline:$deadline" "transcript-days:$days"; do
+  [[ "${pair#*:}" =~ $number_pattern ]] || invalid "invalid --${pair%%:*}: '${pair#*:}' (use a whole number)"
+done
+timeout=$((10#$timeout)) deadline=$((10#$deadline)) days=$((10#$days))
+[ "$timeout" -ge 15 ] && [ "$timeout" -le 360 ] || invalid "invalid --timeout: $timeout (use 15 to 360 minutes)"
+[ "$deadline" -ge 5 ] && [ "$deadline" -le $((timeout - 10)) ] ||
+  invalid "invalid --deadline: $deadline (use at least 5 and at least 10 minutes under the timeout of $timeout)"
+[ "$days" -le 90 ] || invalid "invalid --transcript-days: $days (use 0 to 90)"
+marketplace_pattern='^[A-Za-z0-9._/][A-Za-z0-9._/@:+-]*$'
+plugin_pattern='^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$'
+set -f
+for source in $marketplaces; do
+  if ! [[ "$source" =~ $marketplace_pattern ]] || [[ "$source" == *: ]]; then
+    invalid "invalid marketplace: '$source' (use owner/repo, a Git URL or a path such as .)"
+  fi
+done
+for plugin in $plugins; do
+  [[ "$plugin" =~ $plugin_pattern ]] || invalid "invalid plugin: $plugin (use name@marketplace)"
+done
+set +f
+for needed in darrow-documentation-drift darrow-adaptive-goal darrow-review; do
+  case " $plugins" in
+    *" $needed@"*) ;;
+    *) invalid "Documentation Drift needs plugin $needed; add $needed@<marketplace> to --plugins" ;;
+  esac
+done
+
+if [ -n "$o_toolchain" ]; then
+  { [ -f "$o_toolchain" ] && [ -r "$o_toolchain" ]; } || invalid "cannot read toolchain file: $o_toolchain"
+  first=
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+      *$'\t'*) invalid "toolchain file contains a tab: $o_toolchain" ;;
+      *"documentation drift toolchain"*) invalid "toolchain file contains a marker line; give only the steps: $o_toolchain" ;;
+    esac
+    case $line in
+      *[!\ ]*) ;;
+      *) continue ;;
+    esac
+    if [ -z "$first" ]; then
+      first=$line
+      case $first in
+        "- "*) ;;
+        *) invalid "toolchain steps must start at column 0 with '- ': $o_toolchain" ;;
+      esac
+    fi
+    case $line in
+      "- "* | " "* | "#"*) ;;
+      *) invalid "toolchain steps must start at column 0 with '- ' and indent their keys: $o_toolchain" ;;
+    esac
+  done <"$o_toolchain"
+  [ -n "$first" ] || invalid "toolchain file is empty: $o_toolchain"
+fi
+
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+kept=
+if [ -z "$o_toolchain" ] && [ "$state" = familiar ]; then
+  kept="$stage/kept-toolchain"
+  toolchain_block "$workflow" >"$kept"
+fi
+
+# Values travel through the environment because awk -v rewrites backslashes.
+if ! R_SCHEDULE=$schedule R_FILING=$filing R_MODEL=$model R_MARKETPLACES=$marketplaces R_PLUGINS=$plugins \
+  R_DEADLINE=$deadline R_DAYS=$days R_TIMEOUT=$timeout R_RUNNER=$runner R_CLAUDE=$claude R_GITHUB=$github \
+  T_CLAUDE=$T_CLAUDE T_GITHUB=$T_GITHUB T_RUNNER=$T_RUNNER R_TOOLCHAIN=$o_toolchain R_KEPT=$kept awk '
+  function swap(s, old, new,   i, out) {
+    out = ""
+    while ((i = index(s, old)) > 0) { out = out substr(s, 1, i - 1) new; s = substr(s, i + length(old)) }
+    return out s
+  }
+  BEGIN { n = split(ENVIRON["R_PLUGINS"], plugin, " "); tc = ENVIRON["R_TOOLCHAIN"]; kept = ENVIRON["R_KEPT"] }
+  /^    - cron: / { print "    - cron: \"" ENVIRON["R_SCHEDULE"] "\""; c++; next }
+  /^  DRIFT_FILING_ENABLED: / { print "  DRIFT_FILING_ENABLED: \"" ENVIRON["R_FILING"] "\""; f++; next }
+  /^  DRIFT_MODEL: / { print "  DRIFT_MODEL: " ENVIRON["R_MODEL"]; m++; next }
+  /^  DRIFT_MARKETPLACES: / { print "  DRIFT_MARKETPLACES: " ENVIRON["R_MARKETPLACES"]; k++; next }
+  /^  DRIFT_DEADLINE_MINUTES: / { print "  DRIFT_DEADLINE_MINUTES: \"" ENVIRON["R_DEADLINE"] "\""; d++; next }
+  /^  DRIFT_TRANSCRIPT_DAYS: / { print "  DRIFT_TRANSCRIPT_DAYS: \"" ENVIRON["R_DAYS"] "\""; t++; next }
+  /^    timeout-minutes: / { print "    timeout-minutes: " ENVIRON["R_TIMEOUT"]; o++; next }
+  /^  DRIFT_PLUGINS: >-$/ {
+    print
+    for (i = 1; i <= n; i++) print "    " plugin[i]
+    p++; in_plugins = 1; next
+  }
+  in_plugins && /^    [^ ]/ { next }
+  { in_plugins = 0 }
+  /^      # >>> documentation drift toolchain >>>$/ {
+    print; s++
+    if (kept != "") {
+      skip = 1
+      while ((getline line < kept) > 0) print line
+      close(kept)
+    } else if (tc != "") {
+      skip = 1; blanks = 0
+      while ((getline line < tc) > 0) {
+        if (line ~ /^ *$/) { blanks++; continue }
+        for (; blanks > 0; blanks--) print ""
+        print "      " line
+      }
+      close(tc)
+    }
+    next
+  }
+  /^      # <<< documentation drift toolchain <<<$/ { skip = 0; e++; print; next }
+  skip { next }
+  {
+    line = $0
+    if (index(line, ENVIRON["T_RUNNER"])) { line = swap(line, ENVIRON["T_RUNNER"], ENVIRON["R_RUNNER"]); r++ }
+    line = swap(line, ENVIRON["T_CLAUDE"], "\001")
+    line = swap(line, ENVIRON["T_GITHUB"], "\002")
+    line = swap(line, "\001", ENVIRON["R_CLAUDE"])
+    print swap(line, "\002", ENVIRON["R_GITHUB"])
+  }
+  END { if (c != 1 || f != 1 || m != 1 || k != 1 || d != 1 || t != 1 || o != 1 || p != 1 || s != 1 || e != 1 || r != 1) exit 3 }
+' "$template" >"$stage/documentation-drift.yml"; then
+  refuse "the bundled template lacks the expected values or toolchain markers: $template"
+fi
+for file in result.schema.json report.sh; do cp "$assets/$file" "$stage/$file"; done
+scope_kept=0
+if [ -f "$support/scope.md" ] && [ "$reset_scope" -ne 1 ]; then
+  scope_kept=1
+else
+  cp "$assets/scope.md" "$stage/scope.md"
+fi
+
+# Pair each destination with its staged candidate.
+dests=("$workflow") names=(documentation-drift.yml)
+for file in scope.md result.schema.json report.sh; do
+  [ "$file" = scope.md ] && [ "$scope_kept" -eq 1 ] && continue
+  dests+=("$support/$file") names+=("$file")
+done
+
+changed=0 diffs=
+for i in "${!dests[@]}"; do
+  dest=${dests[$i]} staged="$stage/${names[$i]}" relative=${dests[$i]#"$top"/}
+  if [ ! -e "$dest" ]; then
+    diffs="$diffs$(diff -u --label /dev/null --label "b/$relative" /dev/null "$staged" || true)"$'\n'
+  elif ! cmp -s "$dest" "$staged"; then
+    changed=1
+    diffs="$diffs$(diff -u --label "a/$relative" --label "b/$relative" "$dest" "$staged" || true)"$'\n'
+  fi
+done
+
+if [ "$command" = plan ]; then
+  if [ -n "$diffs" ]; then printf '%s' "$diffs"; else echo "no changes"; fi
+  exit 0
+fi
+
+if [ "$state" = unfamiliar ] && [ "$replace_unfamiliar" -ne 1 ]; then
+  printf '%s' "$diffs"
+  refuse "$workflow is not a familiar Documentation Drift installation; replacing it drops everything above. Pass --replace-unfamiliar only after the maintainer decides to replace it"
+fi
+if [ "$changed" -eq 1 ] && [ "$replace" -ne 1 ] && [ "$replace_unfamiliar" -ne 1 ]; then
+  printf '%s' "$diffs"
+  refuse "existing files would change as shown above; pass --replace after the maintainer approves this diff"
+fi
+
+mkdir -p "$top/.github/workflows" "$support"
+for i in "${!dests[@]}"; do
+  dest=${dests[$i]} staged="$stage/${names[$i]}"
+  if [ -e "$dest" ] && cmp -s "$dest" "$staged"; then
+    echo "unchanged: $dest"
+    continue
+  fi
+  tmp=$(mktemp "$(dirname "$dest")/.$(basename "$dest").XXXXXX")
+  cp "$staged" "$tmp"
+  mv "$tmp" "$dest"
+  echo "wrote: $dest"
+done
+[ "$scope_kept" -eq 0 ] || echo "kept: $support/scope.md"
+if [ "$state" = familiar ] && [ "$P_RUNNER" != "$runner" ]; then
+  echo "notice: replaced the Agent runner reference $P_RUNNER with $runner."
+fi

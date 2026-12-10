@@ -1,0 +1,78 @@
+{
+  "type": "object",
+  "properties": {
+    "revision": {
+      "type": "string",
+      "description": "Full lowercase Git commit SHA of the checked revision."
+    },
+    "coverage": { "enum": ["complete", "partial"] },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string" },
+          "status": { "enum": ["checked", "gap"] },
+          "detail": { "type": "string" }
+        },
+        "required": ["path", "status", "detail"],
+        "additionalProperties": false
+      }
+    },
+    "newIssues": {
+      "type": "array",
+      "maxItems": 1,
+      "items": {
+        "type": "string",
+        "description": "Canonical issue URL in this repository's tracker."
+      }
+    },
+    "existingIssues": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "description": "Canonical issue URL in this repository's tracker."
+      }
+    },
+    "withheld": { "type": "array", "items": { "type": "string" } },
+    "gaps": { "type": "array", "items": { "type": "string" } },
+    "filing": { "enum": ["none", "confirmed", "unknown"] },
+    "draftReviews": {
+      "type": "array",
+      "description": "One entry per correction draft that an independent reviewer assessed in this run. Empty when no draft reached review.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "draftPath": { "type": "string", "minLength": 1 },
+          "draftSha256": {
+            "type": "string",
+            "description": "SHA-256 of the exact reviewed draft, in lowercase hex."
+          },
+          "reviewer": { "type": "string", "minLength": 1 },
+          "outcome": { "enum": ["cleared", "rejected", "unresolved"] },
+          "evidence": { "type": "string", "minLength": 1 }
+        },
+        "required": [
+          "draftPath",
+          "draftSha256",
+          "reviewer",
+          "outcome",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "revision",
+    "coverage",
+    "files",
+    "newIssues",
+    "existingIssues",
+    "withheld",
+    "gaps",
+    "filing",
+    "draftReviews"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,160 @@
+# Documentation Drift: check this repository's Markdown against its sources
+# every day and file at most one verified correction issue per run.
+#
+# setup-documentation-drift writes this file. Review the values under `env`,
+# the schedule, the secret names and the toolchain block before you commit it.
+# The scan reads the default branch only. To run it now, dispatch
+# "Documentation Drift" on the default branch; a manual run uses the same scan
+# and filing rules as the schedule.
+#
+# The agent session runs through the Darrow Agent runner. See
+# https://github.com/BjRo/darrow/tree/main/actions/agent-runner.
+#
+# Repository secrets, by the names this workflow uses:
+#   CLAUDE_CODE_OAUTH_TOKEN: from `claude setup-token`. Only the runner's
+#     `t3 serve` receives it.
+#   ARTIFICER_GITHUB_TOKEN: fine-grained PAT for this repository with issues
+#     write access. Used only while filing is enabled.
+#
+# Support files in .github/documentation-drift/: scope.md names what to check
+# and the filing limits, result.schema.json is the agent's result and
+# report.sh writes the job summary.
+name: Documentation Drift
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: documentation-drift
+  cancel-in-progress: false
+
+env:
+  # "true" lets a complete scan file at most one verified correction issue.
+  # "false" keeps tracker access read-only.
+  DRIFT_FILING_ENABLED: "true"
+  DRIFT_PROVIDER: claudeAgent
+  DRIFT_MODEL: claude-opus-5-5
+  # Marketplace sources to add, separated by spaces. `.` is this checkout.
+  DRIFT_MARKETPLACES: BjRo/darrow
+  # Plugins to install as name@marketplace, separated by spaces.
+  DRIFT_PLUGINS: >-
+    darrow-documentation-drift@darrow
+    darrow-adaptive-goal@darrow
+    darrow-review@darrow
+    darrow-pstack@darrow
+    darrow-matt-pocock@darrow
+  # Agent session deadline. Keep it at least 10 minutes under timeout-minutes,
+  # so the summary is still written.
+  DRIFT_DEADLINE_MINUTES: "220"
+  # Days to keep the agent's full transcripts as a run artifact; 0 uploads
+  # none. They include the independent reviewers' reports, file contents and
+  # command output, and anyone who can read the repository can download them.
+  DRIFT_TRANSCRIPT_DAYS: "0"
+
+jobs:
+  scan:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      DO_NOT_TRACK: "1"
+    steps:
+      - name: Check out trusted default-branch sources
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare invocation
+        id: prepare
+        run: |
+          filing=false
+          if [ "$DRIFT_FILING_ENABLED" = true ]; then
+            filing=true
+          fi
+          support=.github/documentation-drift
+          revision=$(git rev-parse HEAD)
+          schema=$(jq -ce . "$support/result.schema.json")
+          {
+            echo "filing=$filing"
+            echo "support=$support"
+            echo "revision=$revision"
+            echo "schema=$schema"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up uv for independent review
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+
+      # Steps that install the tools this repository's checks need. Keep the
+      # markers: setup-documentation-drift keeps this block when it reruns.
+      # >>> documentation drift toolchain >>>
+      # Example for a Node project:
+      # - name: Set up Node
+      #   uses: actions/setup-node@v6
+      #   with:
+      #     node-version-file: .nvmrc
+      #     cache: npm
+      # - run: npm ci
+      # <<< documentation drift toolchain <<<
+
+      - name: Require filing credentials
+        if: steps.prepare.outputs.filing == 'true'
+        env:
+          FILING_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+        run: |
+          if [ -z "$FILING_TOKEN" ]; then
+            echo 'Documentation Drift filing is enabled but its GitHub token secret is empty or missing.' >&2
+            exit 1
+          fi
+
+      - name: Run the Documentation Drift recipe
+        id: agent
+        uses: BjRo/darrow/actions/agent-runner@runner-v0.1
+        with:
+          prompt: >-
+            /darrow-documentation-drift:documentation-drift
+            Scope: ${{ steps.prepare.outputs.support }}/scope.md.
+            Tracker: GitHub issues of ${{ github.repository }}.
+            Filing enabled: ${{ steps.prepare.outputs.filing }}.
+            Checked revision: ${{ steps.prepare.outputs.revision }}.
+            Read the scope, apply its authority and filing limits unchanged,
+            and submit the structured result.
+          result-schema: ${{ steps.prepare.outputs.schema }}
+          provider: ${{ env.DRIFT_PROVIDER }}
+          model: ${{ env.DRIFT_MODEL }}
+          marketplaces: ${{ env.DRIFT_MARKETPLACES }}
+          plugins: ${{ env.DRIFT_PLUGINS }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github-token: ${{ steps.prepare.outputs.filing == 'true' && secrets.ARTIFICER_GITHUB_TOKEN || github.token }}
+          allow-questions: "true"
+          deadline-minutes: ${{ env.DRIFT_DEADLINE_MINUTES }}
+          max-follow-ups: "0"
+          transcript-retention-days: ${{ env.DRIFT_TRANSCRIPT_DAYS }}
+          transcript-artifact-name: documentation-drift-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Report checked scope and outcome
+        if: always()
+        env:
+          REVISION: ${{ steps.prepare.outputs.revision }}
+          STATE: ${{ steps.agent.outputs.state }}
+          RESULT: ${{ steps.agent.outputs.result }}
+          FAILURE: ${{ steps.agent.outputs.failure }}
+          QUESTION: ${{ steps.agent.outputs.pending-question }}
+          JOB_STATUS: ${{ job.status }}
+          FILING_ENABLED: ${{ steps.prepare.outputs.filing }}
+        run: |
+          if [ -f .github/documentation-drift/report.sh ]; then
+            bash .github/documentation-drift/report.sh
+          else
+            printf '## Run failed\n\nReporting support is missing at .github/documentation-drift/report.sh. Issue creation status is unknown; reconcile before retrying.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

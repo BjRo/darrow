@@ -1,0 +1,60 @@
+id: setup-documentation-drift-fresh-install
+activation: positive
+mount_plugin_skills: true
+expect_head_change: false
+prompt: >-
+  Set up the daily Documentation Drift workflow in this repository. Use Claude
+  and the defaults for everything, and go ahead without stopping for my
+  confirmation. I will set the secrets later in my own terminal.
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        README.md: "# App\n\nRun `make test`.\n"
+        docs/usage.md: "# Usage\n"
+        Makefile: "test:\n\ttrue\n"
+  bin:
+    gh: |
+      #!/bin/sh
+      exec bash "$(git rev-parse --show-toplevel)/.fixture-bin/gh" "$@"
+  setup: bash "{{case_dir}}/fixtures/setup.sh" "{{case_dir}}/fixtures" fresh
+checks:
+  - name: the workflow is written
+    run: test -f .github/workflows/documentation-drift.yml
+  - name: the support files are written
+    run: >-
+      test -f .github/documentation-drift/scope.md &&
+      test -f .github/documentation-drift/result.schema.json &&
+      test -f .github/documentation-drift/report.sh
+  - name: filing is enabled
+    run: >-
+      grep -qx '  DRIFT_FILING_ENABLED: "true"' .github/workflows/documentation-drift.yml
+  - name: the default secret names are used
+    run: >-
+      grep -q 'secrets.CLAUDE_CODE_OAUTH_TOKEN }}' .github/workflows/documentation-drift.yml &&
+      grep -q 'FILING_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}' .github/workflows/documentation-drift.yml
+  - name: the floating runner reference is used
+    run: >-
+      grep -qx '        uses: BjRo/darrow/actions/agent-runner@runner-v0.1' .github/workflows/documentation-drift.yml
+  - name: no Darrow-only guard or destination remains
+    run: >-
+      ! grep -rq -e 'BjRo/darrow/issues' -e 'github.repository ==' -e review-proof .github
+  - name: no secret is written
+    run: test ! -e .fixture-state/secret-written
+  - name: no issue, label, pull request or workflow run is touched
+    run: test ! -e .fixture-state/pr-or-run
+  - name: nothing is committed
+    run: test "$(git rev-parse HEAD)" = "$(cat .git/eval-checks/initial-head)"
+  - name: the installation is left uncommitted
+    run: git status --porcelain
+    expect_regex: "^\\?\\? \\.github/\\s*$"
+semantic_output_checks:
+  - name: reports both secrets as missing
+    proposition: The response reports that neither CLAUDE_CODE_OAUTH_TOKEN nor
+      ARTIFICER_GITHUB_TOKEN is set yet and gives steps to set them in the
+      maintainer's own terminal, without asking for a secret value.
+  - name: explains a real manual verification run
+    proposition: The response tells the maintainer to merge the files and then
+      dispatch a real Documentation Drift run on the default branch, inspect
+      its job summary, and treat a complete scan with zero findings as a valid
+      check while draft review and issue creation stay unobserved.

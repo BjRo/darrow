@@ -8,7 +8,9 @@ engineering execution.
 
 - [Automations for GitHub](darrow-automations-github/README.md) sets up
   Artificer: applying `artificer:ready` to an issue runs a Darrow recipe in
-  GitHub Actions and delivers a pull request.
+  GitHub Actions and delivers a pull request. It also sets up the daily
+  Documentation Drift workflow, which files verified documentation correction
+  issues.
 
 Installing a plugin grants no recurring execution or publication authority.
 Each automation runs only in a repository where you set it up. To deliver one
