@@ -1,12 +1,12 @@
 {
   "name": "darrow-automations-github",
-  "version": "0.5.1",
-  "description": "Set up Darrow's GitHub Actions automations, starting with Artificer.",
+  "version": "0.6.0",
+  "description": "Set up Darrow's GitHub Actions automations: Artificer and daily Documentation Drift.",
   "skills": "./skills/",
   "interface": {
     "displayName": "Darrow -> GitHub Automations",
     "shortDescription": "Set up Darrow automations on GitHub Actions",
-    "longDescription": "Install Darrow's GitHub Actions automations into a repository. Artificer delivers an issue labelled artificer:ready as a pull request.",
+    "longDescription": "Install Darrow's GitHub Actions automations into a repository. Artificer delivers an issue labelled artificer:ready as a pull request. Documentation Drift checks Markdown daily and files verified correction issues.",
     "developerName": "Björn Rochel",
     "category": "Productivity",
     "capabilities": ["Interactive", "Read", "Write"]

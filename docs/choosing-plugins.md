@@ -17,7 +17,7 @@ alone; its README owns its prerequisites, behavior, and safety rules.
 - [Ticket-to-PR](../plugins/task-recipe/darrow-ticket-to-pr/README.md): explicitly deliver one ticket through a PR and required green CI.
 - [Merge PR](../plugins/task-recipe/darrow-merge-pr/README.md): explicitly update and squash-merge one existing PR after every check passes on its exact head.
 - [Documentation Drift](../plugins/task-recipe/darrow-documentation-drift/README.md): explicitly check documentation against authoritative sources and file verified correction tickets.
-- [Automations for GitHub](../plugins/automation/darrow-automations-github/README.md): set up Artificer, so that labelling an issue `artificer:ready` delivers it as a pull request from GitHub Actions.
+- [Automations for GitHub](../plugins/automation/darrow-automations-github/README.md): set up Artificer, so that labelling an issue `artificer:ready` delivers it as a pull request from GitHub Actions, and the daily Documentation Drift workflow.
 
 These are the twelve entries in the [marketplace manifest](../.claude-plugin/marketplace.json).
 Matt contains 16 selected skills. pstack contains 10 skills, including

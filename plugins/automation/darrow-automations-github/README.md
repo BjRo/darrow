@@ -1,7 +1,8 @@
 # Darrow Automations for GitHub
 
-This plugin sets up Darrow automations that run in GitHub Actions. Its first
-automation is **Artificer**: when someone applies the `artificer:ready` label
+This plugin sets up Darrow automations that run in GitHub Actions. It has two.
+
+**Artificer**: when someone applies the `artificer:ready` label
 to an issue, a workflow runs a Darrow recipe on that issue and reports the pull
 request on the issue. The default recipe is
 [Ticket to PR](https://github.com/BjRo/darrow/blob/main/plugins/task-recipe/darrow-ticket-to-pr/README.md).
@@ -9,21 +10,33 @@ request on the issue. The default recipe is
 The `setup-artificer` skill installs Artificer in one repository. It writes
 `.github/workflows/artificer.yml`, creates the `artificer:ready` and
 `artificer:claimed` labels, and guides you through two repository secrets.
-Installing the plugin enables nothing; Artificer runs only in a repository
-where you set it up and merged the workflow.
+
+**Documentation Drift** runs daily, and on manual dispatch, on the default
+branch. It runs the
+[Documentation Drift recipe](https://github.com/BjRo/darrow/blob/main/plugins/task-recipe/darrow-documentation-drift/README.md)
+over every tracked Markdown file and files at most one verified correction
+issue per run. The `setup-documentation-drift` skill writes
+`.github/workflows/documentation-drift.yml` and its support files in
+`.github/documentation-drift/`, and checks two repository secrets by name.
+
+Installing the plugin enables nothing; each automation runs only in a
+repository where you set it up and merged its workflow.
 
 ## When to use
 
 Use it to set up, reinstall or reconfigure Artificer in a GitHub repository,
-including its recipe, plugins, toolchain steps, labels and secrets.
+including its recipe, plugins, toolchain steps, labels and secrets. Use it to
+set up or reconfigure Documentation Drift, including its schedule, scope,
+filing, secrets, runner reference and plugins.
 
 To deliver one ticket from your own session, invoke Ticket to PR directly
-instead. Artificer runs only on GitHub-hosted runners. The agent harness, the
+instead. To check documentation once from your own session, invoke the
+Documentation Drift recipe directly. Artificer runs only on GitHub-hosted runners. The agent harness, the
 coding-agent CLI that runs the recipe, can only be Claude Code for now.
 
 ## Hosts and prerequisites
 
-Run `setup-artificer` in Claude Code or Codex, inside a local checkout of the
+Run either setup skill in Claude Code or Codex, inside a local checkout of the
 target repository. It needs:
 
 - Git, Bash and the GitHub CLI (`gh`), signed in to the repository's host.
@@ -35,16 +48,20 @@ target repository. It needs:
   repository. An organization may need to approve the token.
 - Optionally `actionlint`, to check the written workflow.
 
-The workflow runs on `ubuntu-latest`. It calls the Darrow
+Documentation Drift needs admin access only to list secrets, and no labels.
+Its filing token needs read and write access to Issues alone.
+
+Both workflows run on `ubuntu-latest`. Each calls the Darrow
 [Agent runner](https://github.com/BjRo/darrow/blob/main/actions/agent-runner/README.md),
 a GitHub Action that runs the agent session. The runner installs the
 [T3 Code](https://t3.codes) and Claude Code versions its release pins, plus
 the marketplaces and plugins named in the workflow. T3 Code is a command-line
 layer that starts an agent session in a chosen harness and returns its result. Your
-repository's own checks need their toolchain on the runner. Setup proposes
-toolchain steps and repository Git hook installation in a marked block of the
-workflow. It includes hook dependencies and asks you how to install tools that
-the runner does not provide.
+repository's own checks need their toolchain on the runner. Each setup proposes
+toolchain steps in a marked block of its workflow and asks you how to install
+tools that the runner does not provide. Artificer setup also proposes steps that
+install the repository's Git hook dependencies and enable its hooks on the
+runner; Documentation Drift makes no commits and needs none.
 
 ## Installation
 
@@ -141,6 +158,59 @@ apply labels. The workflow then:
 Runs for different issues can run at the same time. A second label on the same
 issue waits for the running one; it does not cancel it.
 
+### Documentation Drift
+
+In the target repository, ask:
+
+```text
+Set up Documentation Drift in this repository.
+```
+
+To invoke it explicitly, use
+`/darrow-automations-github:setup-documentation-drift` in Claude Code or
+`$setup-documentation-drift` in Codex.
+
+Setup explains any existing installation first: its schedule in UTC, the scope
+in `scope.md`, filing, secret names and Agent runner reference. A fresh
+installation defaults to:
+
+- every tracked Markdown file on the default branch, daily at 06:23 UTC;
+- filing enabled, so the first complete scan may file one issue;
+- secrets `CLAUDE_CODE_OAUTH_TOKEN` and `ARTIFICER_GITHUB_TOKEN`, or another
+  GitHub secret you name for either;
+- the floating runner reference `runner-v0.1`;
+- the recipe plugin with its goal coordinator (Adaptive Goal) and its
+  independent reviewer (Independent Review), from the Darrow marketplace.
+
+A rerun keeps the existing runner pin, secret names, toolchain block,
+plugins, model, limits, schedule, scope and filing setting. Setup shows the
+exact diff before it replaces a file or upgrades the runner reference, and
+writes only after you approve. A workflow it does not recognize is replaced
+only after you decide to replace it whole.
+
+To verify the installation after you merge it, dispatch a real run:
+
+```sh
+gh workflow run documentation-drift.yml --repo <owner/name> --ref <default-branch>
+gh run watch --repo <owner/name>
+```
+
+A manual run uses the same scan and filing rules as the schedule. Open the
+job summary:
+
+- **Complete scan** passes the check, also with zero findings.
+- **Partial coverage** and **Run failed** fail, and name the uncovered files,
+  invalid result or unknown filing status.
+- **Issue creation** links any new issue. **Draft review evidence** lists each
+  independently reviewed draft with its hash, reviewer, outcome and evidence.
+  Either says **Unobserved** when its path did not run in this scan. That is
+  not a pass for that path; wait for a real correction instead of creating
+  one.
+
+To read the reviewers' full reports, set `DRIFT_TRANSCRIPT_DAYS` above 0
+before the run and download the transcript artifact. Mind the
+[transcript exposure](#safety-boundaries).
+
 ## Expected result
 
 After setup:
@@ -151,7 +221,14 @@ After setup:
 - A report lists each secret as present, missing or unknown, and warns when an
   `ANTHROPIC_API_KEY` secret exists.
 
-Setup makes no commit, push or pull request.
+After Documentation Drift setup:
+
+- `.github/workflows/documentation-drift.yml` and
+  `.github/documentation-drift/scope.md`, `result.schema.json` and
+  `report.sh` exist, uncommitted.
+- A report lists each secret as present, missing or unknown.
+
+Neither setup makes a commit, push or pull request.
 
 After a delivered run, the issue has a comment with the pull request URL and
 keeps `artificer:claimed`. Commits and the pull request appear under the
@@ -231,6 +308,21 @@ the issue has neither Artificer label.
   [ADR-0019](https://github.com/BjRo/darrow/blob/main/docs/decisions/ADR-0019-run-the-artificer-agent-step-through-t3-code.md)
   records this choice and its departure from ADR-0017.
 
+### Documentation Drift boundaries
+
+- **Who can start a run.** The schedule, and anyone with write access through
+  manual dispatch. Each run uses your Claude subscription.
+- **Filing.** With `DRIFT_FILING_ENABLED: "true"`, a complete scan may create
+  one issue with the filing token, after duplicate checks against every open
+  issue and independent review of higher-consequence drafts. Set it to
+  `"false"` for read-only tracker access with the workflow's own token.
+- **No admission.** The workflow never applies `artificer:ready`. You decide
+  which filed issues Artificer delivers.
+- **Default branch only.** The job runs only on the default branch and checks
+  out its sources without persisted credentials.
+- **Transcripts** follow the Artificer rules above, through
+  `DRIFT_TRANSCRIPT_DAYS`, default 0.
+
 ## Troubleshooting
 
 - **Applying the label starts no run.** Merge `artificer.yml` to the default
@@ -295,7 +387,21 @@ the issue has neither Artificer label.
   Close it and delete its branch, or finish it by hand. Apply the label again
   only after that.
 
-To stop a run, cancel it in the Actions tab. The report step still runs, comments
+Documentation Drift:
+
+- **A dispatched run is skipped.** Dispatch it on the default branch.
+- **"filing is enabled but its GitHub token secret is empty or missing".** Set
+  the filing secret the workflow names, or set `DRIFT_FILING_ENABLED` to
+  `"false"`.
+- **Partial coverage.** The summary lists the files without a checked status
+  and the gaps. Correct the cause, such as a missing tool in the toolchain
+  block, then dispatch again.
+- **"Issue creation status is unknown".** Reconcile all open issues for a
+  drift issue the run may have created before you dispatch again.
+- **Setup refuses to write.** It needs your approval of the diff it showed, or
+  your decision to replace an unfamiliar workflow.
+
+To stop an Artificer run, cancel it in the Actions tab. The report step still runs, comments
 the failure and removes `artificer:claimed`.
 
 ## Development
@@ -307,10 +413,12 @@ or with `ACTIONLINT` set to its path:
 ```sh
 bash plugins/automation/darrow-automations-github/tests/artificer-template.test.sh
 bash plugins/automation/darrow-automations-github/tests/setup-artificer-scripts.test.sh
+bash plugins/automation/darrow-automations-github/tests/setup-documentation-drift.test.sh
 ```
 
-They check the workflow template and the setup scripts against stubbed `gh`,
-`git`, `timeout` and `sleep` commands. Neither starts a real workflow run.
+They check the workflow templates, the setup scripts and the drift reporter
+against fixture repositories outside this checkout and stubbed `gh`, `git`,
+`timeout` and `sleep` commands. None starts a real workflow run.
 
 ## License
 

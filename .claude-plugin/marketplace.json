@@ -63,7 +63,7 @@
     {
       "name": "darrow-automations-github",
       "source": "./plugins/automation/darrow-automations-github",
-      "description": "Set up Artificer, which delivers a labelled GitHub issue as a pull request from GitHub Actions"
+      "description": "Set up Artificer, which delivers a labelled GitHub issue as a pull request, and daily Documentation Drift in GitHub Actions"
     }
   ]
 }
