@@ -75,7 +75,7 @@ fi
     printf 'Unknown: the result is missing or invalid.\n'
   elif jq -e '.newIssues | length > 0' <<< "$RESULT" >/dev/null; then
     printf 'Observed: this run reports creating the new issue above.\n'
-  elif jq -e '.filing == "unknown"' <<< "$RESULT" >/dev/null; then
+  elif [ "${STATE:-}" != result ] || [ "${JOB_STATUS:-}" != success ] || jq -e '.filing == "unknown"' <<< "$RESULT" >/dev/null; then
     printf 'Unknown: an issue write may have happened.\n'
   else
     printf 'Unobserved: this run created no issue.\n'

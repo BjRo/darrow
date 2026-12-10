@@ -172,6 +172,19 @@ done
 contains "the filing token secret is used for the agent" 'secrets.DRIFT_FILING_TOKEN || github.token' "$custom"
 lacks "the default filing secret is gone" "ARTIFICER_GITHUB_TOKEN }}" "$custom"
 
+echo "render-installation: a commented commit-SHA pin is kept"
+sha=0123456789abcdef0123456789abcdef01234567
+sed -i.bak "s|^        uses: BjRo/darrow/actions/agent-runner@.*\$|        uses: BjRo/darrow/actions/agent-runner@$sha # runner-v0.1.0|" "$workflow" && rm -f "$workflow.bak"
+commit_all "ci: pin the runner by SHA"
+pinned=$(cat "$workflow")
+run render-installation inspect
+contains "inspect recognizes the commented SHA pin" "runner: BjRo/darrow/actions/agent-runner@$sha" "$out"
+run render-installation write
+check "a rerun keeps the commented SHA pin" "$pinned" "$(cat "$workflow")"
+contains "a rerun reports the pinned workflow unchanged" "unchanged: $workflow" "$out"
+lint "the commented SHA pin passes actionlint" "$workflow"
+custom=$pinned
+
 echo "render-installation: runtime support update needs approval"
 printf '# outdated reporter\n' >"$support/report.sh"
 commit_all "chore: outdated reporter"
@@ -322,6 +335,8 @@ check "malformed review evidence is invalid" 1 "$code"
 RESULT=$complete STATE=waiting QUESTION='Which scope?' report
 check "a pending question fails" 1 "$code"
 contains "the question is shown" "Which scope?" "$summary"
+contains "a failed run reports issue creation as unknown" "Unknown: an issue write may have happened." "$summary"
+lacks "a failed run never reports issue creation as unobserved" "Unobserved: this run created no issue." "$summary"
 STATE=result
 RESULT=$(jq -c '.newIssues=["https://github.com/acme/widget/issues/7"] | .filing="confirmed"' <<<"$complete") FILING_ENABLED=false report
 check "a write during a read-only scan fails" 1 "$code"

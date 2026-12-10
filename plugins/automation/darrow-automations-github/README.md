@@ -51,16 +51,17 @@ target repository. It needs:
 Documentation Drift needs admin access only to list secrets, and no labels.
 Its filing token needs read and write access to Issues alone.
 
-The workflow runs on `ubuntu-latest`. It calls the Darrow
+Both workflows run on `ubuntu-latest`. Each calls the Darrow
 [Agent runner](https://github.com/BjRo/darrow/blob/main/actions/agent-runner/README.md),
 a GitHub Action that runs the agent session. The runner installs the
 [T3 Code](https://t3.codes) and Claude Code versions its release pins, plus
 the marketplaces and plugins named in the workflow. T3 Code is a command-line
 layer that starts an agent session in a chosen harness and returns its result. Your
-repository's own checks need their toolchain on the runner. Setup proposes
-toolchain steps and repository Git hook installation in a marked block of the
-workflow. It includes hook dependencies and asks you how to install tools that
-the runner does not provide.
+repository's own checks need their toolchain on the runner. Each setup proposes
+toolchain steps in a marked block of its workflow and asks you how to install
+tools that the runner does not provide. Artificer setup also installs the
+repository's Git hooks and their dependencies; Documentation Drift makes no
+commits and needs none.
 
 ## Installation
 
@@ -178,8 +179,8 @@ installation defaults to:
 - secrets `CLAUDE_CODE_OAUTH_TOKEN` and `ARTIFICER_GITHUB_TOKEN`, or another
   GitHub secret you name for either;
 - the floating runner reference `runner-v0.1`;
-- the recipe, Adaptive Goal and Independent Review plugins from the Darrow
-  marketplace.
+- the recipe plugin with its goal coordinator (Adaptive Goal) and its
+  independent reviewer (Independent Review), from the Darrow marketplace.
 
 A rerun keeps the existing runner pin, secret names, toolchain block,
 plugins, model, limits, schedule, scope and filing setting. Setup shows the

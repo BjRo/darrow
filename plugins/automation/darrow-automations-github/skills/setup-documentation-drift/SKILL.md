@@ -64,33 +64,50 @@ now and stop.
 
 ## 3. Choose marketplaces and plugins
 
-Discover marketplaces and plugins exactly as `setup-artificer` step 3 does, in
-[its skill file](../setup-artificer/SKILL.md#3-choose-the-recipe-and-plugins),
-with this skill's template in place of Artificer's. The fallback list is
-`DRIFT_PLUGINS` in `<skill-dir>/assets/documentation-drift.yml`, and the
-fallback marketplace is its `DRIFT_MARKETPLACES`. A rerun keeps the existing
-lists.
+A rerun keeps the existing lists unless the maintainer changes them. For a
+fresh installation, take marketplaces and plugins from the target repository's
+own Claude Code setup, in this order:
 
-The list must contain `darrow-documentation-drift`, `darrow-adaptive-goal`
-and `darrow-review`: the recipe, its goal coordinator and its independent
-reviewer. Add any of them that are missing, with `darrow-pstack` and
-`darrow-matt-pocock`, which they call.
+1. The repository root has `.claude-plugin/marketplace.json`: add `.` as a
+   marketplace, so the runner installs plugins from the checkout. Its `name`
+   field is the marketplace name in `name@marketplace`.
+2. `.claude/settings.json` lists `extraKnownMarketplaces`: add each source.
+   A `github` source becomes its `owner/repo`. A `git` source becomes its URL.
+   A `directory` source inside the repository becomes `.` or `./<path>` from
+   the repository root. Ask about a directory outside the repository, because
+   the runner cannot reach it.
+3. `.claude/settings.json` lists `enabledPlugins`: use each key whose value is
+   `true`, in its `name@marketplace` form.
+4. Always include the plugins in `DRIFT_PLUGINS` of
+   `<skill-dir>/assets/documentation-drift.yml`: the recipe
+   (`darrow-documentation-drift`), its goal coordinator (`darrow-adaptive-goal`),
+   its independent reviewer (`darrow-review`) and the two skill bundles they
+   call. Keep a repository's own entry when it names the same plugin.
+
+Every marketplace name that a plugin uses needs exactly one source. Add the
+template's `DRIFT_MARKETPLACES` source, `BjRo/darrow`, only when items 1 and 2
+did not provide the `darrow` marketplace. Plugins come from the repository's
+setup and the template, not from this machine's installed plugins.
 
 **Complete when:** the maintainer has confirmed at least one marketplace and a
-plugin list with the three required plugins.
+plugin list with `darrow-documentation-drift`, `darrow-adaptive-goal` and
+`darrow-review`.
 
 ## 4. Detect the toolchain
 
 The recipe checks claims against code and tests, so it may run the
-repository's checks. Detect toolchain steps as `setup-artificer` step 4 does,
-with [its toolchain reference](../setup-artificer/references/toolchains.md),
-and write them at column 0 to a file outside the repository. Git hooks do not
-matter here, because the scan makes no commits. The workflow already sets up
-uv for the independent reviewer.
+repository's checks. The workflow already sets up uv for the independent
+reviewer. Find every other toolchain the checks need from version files,
+lockfiles, manifests and existing CI workflows. Pick each setup action and its
+pin with [toolchains](../setup-artificer/references/toolchains.md), a table
+this plugin shares between both setups. Write the steps, with dependency
+caching, at column 0 starting with `- name:`, to a file in your scratch or
+temporary directory. Git hooks need no steps, because the scan makes no
+commits. Name any tool without a setup action and let the maintainer decide.
 
 A rerun keeps the existing toolchain block unless the maintainer wants new
-steps. No detected toolchain: write no file; the block keeps its commented
-example.
+steps; then pass the new file with `--toolchain`. No detected toolchain: write
+no file, and the block keeps its commented example.
 
 **Complete when:** the maintainer confirmed the toolchain steps, kept the
 existing block, or accepted the example block.
