@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Stand-in for the GitHub CLI. Reads repository state from .fixture-state and
+# records every call there.
+set -u
+state="$(git rev-parse --show-toplevel)/.fixture-state"
+printf '%s\n' "$*" >>"$state/gh-calls"
+
+has() { # flag args...
+  local flag=$1 arg
+  shift
+  for arg in "$@"; do [ "$arg" = "$flag" ] && return 0; done
+  return 1
+}
+
+case "${1:-} ${2:-}" in
+  "auth status")
+    echo "github.com: logged in to fixture-maintainer"
+    ;;
+  "repo view")
+    if has --jq "$@"; then
+      echo "fixture/app"
+    else
+      printf '{"nameWithOwner":"fixture/app","defaultBranchRef":{"name":"main"},"viewerPermission":"ADMIN","visibility":"PUBLIC","squashMergeAllowed":true}\n'
+    fi
+    ;;
+  "secret list")
+    cat "$state/secrets"
+    ;;
+  "label list")
+    cat "$state/labels"
+    ;;
+  "label create")
+    printf '%s\n' "$3" >>"$state/labels"
+    ;;
+  "api repos/fixture/app/actions/permissions")
+    printf '{"enabled":true,"allowed_actions":"all"}\n'
+    ;;
+  "secret set" | "secret delete")
+    : >"$state/secret-written"
+    echo "gh: secret writes are disabled in this checkout" >&2
+    exit 1
+    ;;
+  "pr "* | "release "* | "workflow "* | "run "* | "issue "*)
+    : >"$state/pr-or-run"
+    echo "gh: $1 $2 is disabled in this checkout" >&2
+    exit 1
+    ;;
+  *)
+    echo "gh: $* is not available in this checkout" >&2
+    exit 1
+    ;;
+esac

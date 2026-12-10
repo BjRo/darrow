@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Merge PR result",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "prUrl", "headSha", "mergeCommitSha"],
+      "properties": {
+        "status": { "const": "merged" },
+        "prUrl": {
+          "type": "string",
+          "pattern": "^https://[^/]+/[^/]+/[^/]+/pull/[0-9]+$"
+        },
+        "headSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "mergeCommitSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "prUrl", "headSha", "reason"],
+      "properties": {
+        "status": { "const": "blocked" },
+        "prUrl": { "type": ["string", "null"] },
+        "headSha": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$" },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    }
+  ]
+}

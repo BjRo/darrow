@@ -1,0 +1,4 @@
+interface:
+  display_name: "Setup Merging"
+  short_description: "Install Merging for merge:ready pull requests"
+  default_prompt: "Use $setup-merging to set up Merging in this repository."

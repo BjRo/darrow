@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Report the repository settings that Merging needs, read-only. Changes no
+# setting and reads no secret.
+#
+#   check-prerequisites [--repo <owner/name>]
+#
+# Without --repo, uses the GitHub repository of the current checkout. Prints
+# one line per check as "<check>: <state>: <detail>", where <state> is ok,
+# missing, unknown or not-required:
+#   default-branch  the branch Merging merges into and runs the agent from
+#   squash-merge    the recipe merges only with --squash
+#   actions         Actions enabled and allowed to use the shared runner
+#   event-policy    a public repository needs an Actions policy allowing
+#                   pull_request_target for .github/workflows/merging.yml
+# A setting this script cannot read is unknown, never ok.
+# Exit codes: 0 reported, 1 the repository could not be read, 2 invalid input.
+set -euo pipefail
+
+repo=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --repo)
+      [ $# -ge 2 ] || { echo "error: --repo needs a value" >&2; exit 2; }
+      repo=$2
+      shift 2
+      ;;
+    -h | --help)
+      sed -n '2,17s/^# \{0,1\}//p' "$0"
+      exit 0
+      ;;
+    *)
+      echo "error: unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+[ -n "$repo" ] || repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+info=$(gh repo view "$repo" --json nameWithOwner,defaultBranchRef,visibility,squashMergeAllowed) || {
+  echo "error: could not read the repository $repo" >&2
+  exit 1
+}
+field() { jq -r "$1 // empty" <<<"$info" 2>/dev/null || true; }
+
+branch=$(field .defaultBranchRef.name)
+if [ -n "$branch" ]; then
+  echo "default-branch: ok: $branch"
+else
+  echo "default-branch: unknown: GitHub reported no default branch; push one before you enable Merging"
+fi
+
+case $(jq -r '.squashMergeAllowed | tostring' <<<"$info" 2>/dev/null || true) in
+  true) echo "squash-merge: ok: squash merging is allowed" ;;
+  false) echo "squash-merge: missing: allow squash merging under Settings > General > Pull Requests" ;;
+  *) echo "squash-merge: unknown: could not read whether squash merging is allowed; check Settings > General > Pull Requests" ;;
+esac
+
+enabled='' allowed=''
+if actions=$(gh api "repos/$repo/actions/permissions" 2>/dev/null); then
+  enabled=$(jq -r '.enabled | tostring' <<<"$actions" 2>/dev/null) || enabled=''
+  allowed=$(jq -r '.allowed_actions // empty' <<<"$actions" 2>/dev/null) || allowed=''
+fi
+if [ -z "$enabled" ] || [ "$enabled" = null ]; then
+  echo "actions: unknown: reading the Actions policy needs admin access; check that Actions are enabled and may use actions/checkout and the Agent runner"
+elif [ "$enabled" != true ]; then
+  echo "actions: missing: enable GitHub Actions under Settings > Actions > General"
+else
+  case $allowed in
+    all) echo "actions: ok: Actions are enabled and may use any action" ;;
+    "") echo "actions: unknown: the Actions policy did not say which actions are allowed; confirm it allows actions/checkout and the Agent runner" ;;
+    local_only) echo "actions: missing: the Actions policy allows only local actions; allow actions/checkout and the Agent runner (BjRo/darrow/actions/agent-runner) under Settings > Actions > General" ;;
+    *) echo "actions: unknown: the Actions policy allows only selected actions; confirm it allows actions/checkout, the Agent runner (BjRo/darrow/actions/agent-runner) and the toolchain actions" ;;
+  esac
+fi
+
+case $(field .visibility) in
+  PUBLIC) echo "event-policy: unknown: public repositories need an Actions policy that allows pull_request_target for exactly .github/workflows/merging.yml; setup cannot read it, so check Settings > Actions" ;;
+  PRIVATE | INTERNAL) echo "event-policy: not-required: the pull_request_target restriction applies to public repositories" ;;
+  *) echo "event-policy: unknown: could not read the repository visibility; a public repository needs an Actions policy allowing pull_request_target for .github/workflows/merging.yml" ;;
+esac
