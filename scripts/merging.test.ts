@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import Ajv2020 from "ajv/dist/2020";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -468,4 +469,118 @@ test("failed admission dispatch reports the affected PR and source run", async (
   expect(result.calls[1]?.[4]).toBe(
     "Merging blocked: could not dispatch the agent. Run: https://github.com/BjRo/darrow/actions/runs/123",
   );
+});
+
+// setup-merging installs Merging in other repositories from bundled assets.
+// Keep those assets equal to this reference installation and its recipe.
+const setupAssets = join(
+  root,
+  "plugins/automation/darrow-automations-github/skills/setup-merging/assets",
+);
+const recipeSchemaPath = join(
+  root,
+  "plugins/task-recipe/darrow-merge-pr/skills/merge-pr/result.schema.json",
+);
+async function setupWorkflow(name: string): Promise<Workflow> {
+  return parse(await readFile(join(setupAssets, name), "utf8")) as Workflow;
+}
+
+test("setup-merging bundles the unchanged recipe result schema", async () => {
+  expect(
+    JSON.parse(await readFile(join(setupAssets, "result.schema.json"), "utf8")),
+  ).toEqual(JSON.parse(await readFile(recipeSchemaPath, "utf8")));
+});
+
+test("setup-merging admission keeps the reference admission job", async () => {
+  const reference = await workflow("merging.yml");
+  const bundled = await setupWorkflow("merging.yml");
+  expect(bundled.on).toEqual(reference.on);
+  expect(bundled.permissions).toEqual(reference.permissions);
+  expect(bundled.jobs).toEqual(reference.jobs);
+});
+
+test("setup-merging agent keeps the reference guards and fallback reporting", async () => {
+  const reference = await workflow();
+  const bundled = await setupWorkflow("merging-agent.yml");
+  expect(bundled.on).toEqual(reference.on);
+  expect(bundled.permissions).toEqual(reference.permissions);
+  const ref = reference.jobs.merge!;
+  const job = bundled.jobs.merge!;
+  expect(job.if).toBe(ref.if);
+  expect(job.concurrency).toEqual(ref.concurrency);
+  for (const id of ["validate", "admit", "report"]) {
+    expect(job.steps.find((step) => step.id === id)).toEqual(
+      ref.steps.find((step) => step.id === id),
+    );
+  }
+  const agent = job.steps.find((step) => step.id === "agent")!;
+  expect(agent.with?.prompt).toBe(
+    ref.steps.find((step) => step.id === "agent")!.with?.prompt,
+  );
+  expect(agent.with?.["max-follow-ups"]).toBe("0");
+  expect(agent.with?.["result-schema"]).toBe(
+    "${{ steps.schema.outputs.value }}",
+  );
+  expect(job.steps.find((step) => step.id === "validate_result")?.if).toBe(
+    ref.steps.find((step) => step.id === "validate_result")?.if,
+  );
+});
+
+test("setup-merging's portable validator agrees with the full recipe schema", async () => {
+  const validate = new Ajv2020({ allErrors: true }).compile(
+    JSON.parse(await readFile(recipeSchemaPath, "utf8")),
+  );
+  const prUrl = "https://github.com/acme/widget/pull/7";
+  const a = "a".repeat(40);
+  const b = "b".repeat(40);
+  const cases: unknown[] = [
+    { status: "merged", prUrl, headSha: a, mergeCommitSha: b },
+    { status: "blocked", prUrl, headSha: a, reason: "draft" },
+    { status: "blocked", prUrl: null, headSha: null, reason: "no PR" },
+    { status: "blocked", prUrl, headSha: null, reason: "" },
+    { status: "blocked", prUrl, headSha: "abc", reason: "x" },
+    { status: "blocked", prUrl, reason: "x" },
+    { status: "blocked", prUrl, headSha: null, reason: "x", extra: 1 },
+    { status: "merged", prUrl: null, headSha: a, mergeCommitSha: b },
+    { status: "merged", prUrl, headSha: "A".repeat(40), mergeCommitSha: b },
+    { status: "merged", prUrl, headSha: `${a}\n`, mergeCommitSha: b },
+    {
+      status: "merged",
+      prUrl: `${prUrl}/files`,
+      headSha: a,
+      mergeCommitSha: b,
+    },
+    {
+      status: "merged",
+      prUrl: "http://x/y/z/pull/7",
+      headSha: a,
+      mergeCommitSha: b,
+    },
+    { status: "merged", prUrl, headSha: a, mergeCommitSha: 1 },
+    { status: "delivered", prUrl, headSha: a, reason: "x" },
+    {
+      status: "merged",
+      prUrl: "https://github.com/acme/widget/pull/8",
+      headSha: a,
+      mergeCommitSha: b,
+    },
+    [],
+    null,
+    "merged",
+  ];
+  for (const result of cases) {
+    const expected =
+      validate(result) &&
+      ((result as { prUrl: string | null }).prUrl === null ||
+        (result as { prUrl: string }).prUrl === prUrl);
+    const child = Bun.spawn(["bash", join(setupAssets, "validate-result.sh")], {
+      env: { ...process.env, PR_URL: prUrl, RESULT: JSON.stringify(result) },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    expect(
+      { result, valid: (await child.exited) === 0 },
+      JSON.stringify(result),
+    ).toEqual({ result, valid: expected });
+  }
 });

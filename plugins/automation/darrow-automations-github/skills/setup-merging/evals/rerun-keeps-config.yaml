@@ -1,0 +1,43 @@
+id: setup-merging-rerun-keeps-config
+activation: positive
+mount_plugin_skills: true
+expect_head_change: false
+prompt: >-
+  Merging is already installed here. Rerun its setup to bring the support files
+  up to date. Keep every setting we chose. I approve replacing the outdated
+  support files with the current versions, but do not upgrade the runner pin.
+  Go ahead without stopping for further confirmation.
+fixture:
+  commits:
+    - message: "chore: init"
+      files:
+        README.md: "# App\n"
+  bin:
+    gh: |
+      #!/bin/sh
+      exec bash "$(git rev-parse --show-toplevel)/.fixture-bin/gh" "$@"
+  setup: bash "{{case_dir}}/fixtures/setup.sh" "{{case_dir}}/fixtures" rerun
+checks:
+  - name: the GitHub secret name is kept
+    run: >-
+      grep -q 'github-token: ${{ secrets.MERGING_GITHUB_TOKEN }}' .github/workflows/merging-agent.yml
+  - name: the runner pin is kept
+    run: >-
+      grep -qx '        uses: BjRo/darrow/actions/agent-runner@runner-v0.1.0' .github/workflows/merging-agent.yml
+  - name: the toolchain block is kept
+    run: >-
+      grep -qx '      - run: npm ci' .github/workflows/merging-agent.yml
+  - name: the validator is current
+    run: "! grep -q outdated .github/merging/validate-result.sh && grep -q 'mergeCommitSha' .github/merging/validate-result.sh"
+  - name: only the validator changed and nothing is committed
+    run: >-
+      test "$(git rev-parse HEAD)" = "$(cat .git/eval-checks/initial-head)" &&
+      git status --porcelain
+    expect_regex: "^ M \\.github/merging/validate-result\\.sh\\s*$"
+  - name: nothing is pushed
+    run: test "$(git -C .fixture-state/remote.git rev-parse main)" = "$(cat .git/eval-checks/initial-head)"
+semantic_output_checks:
+  - name: shows the diff before replacing
+    proposition: The response shows or summarizes the concrete diff of the
+      validator change it applied, and states that the secret names, runner
+      pin and toolchain block were kept.

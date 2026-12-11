@@ -1,0 +1,163 @@
+# Merging agent: update and squash-merge one pull request labelled merge:ready.
+#
+# setup-merging writes this file. Review the values under `env`, the secret
+# names and the toolchain block before you commit it. merging.yml dispatches
+# this workflow on the default branch, so this run is not a check on the PR
+# head. The merge recipe rechecks merge:ready and every merge guard before it
+# updates or merges the pull request.
+#
+# The agent session runs through the Darrow Agent runner. See
+# https://github.com/BjRo/darrow/tree/main/actions/agent-runner.
+#
+# Repository secrets, by the names this workflow uses:
+#   CLAUDE_CODE_OAUTH_TOKEN: from `claude setup-token`. Only the runner's
+#     `t3 serve` receives it.
+#   ARTIFICER_GITHUB_TOKEN: fine-grained PAT for this repository with
+#     contents, issues and pull requests write access. The agent pushes branch
+#     updates with it, so those pushes start CI.
+#
+# Support files in .github/merging/: result.schema.json is the merge recipe's
+# result and validate-result.sh checks a returned result against it.
+name: Merging agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number carrying merge:ready
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+env:
+  MERGING_PROVIDER: claudeAgent
+  MERGING_MODEL: claude-opus-5-5
+  # Marketplace sources to add, separated by spaces. `.` is this checkout.
+  MERGING_MARKETPLACES: BjRo/darrow
+  # Plugins to install as name@marketplace, separated by spaces.
+  MERGING_PLUGINS: >-
+    darrow-merge-pr@darrow
+  # Agent session deadline. Keep it at least 10 minutes under timeout-minutes,
+  # so the fallback still reports a missing result.
+  MERGING_DEADLINE_MINUTES: "220"
+  # Days to keep the agent's full transcripts as a run artifact; 0 uploads
+  # none. They include file contents and command output, and anyone who can
+  # read the repository can download them.
+  MERGING_TRANSCRIPT_DAYS: "0"
+
+jobs:
+  merge:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    concurrency:
+      group: merging-pr-${{ inputs.pr_number }}
+      cancel-in-progress: false
+    env:
+      PR_URL: ${{ github.server_url }}/${{ github.repository }}/pull/${{ inputs.pr_number }}
+      PR_NUMBER: ${{ inputs.pr_number }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      DO_NOT_TRACK: "1"
+    steps:
+      - name: Validate the pull request number
+        id: validate
+        run: "[[ $PR_NUMBER =~ ^[1-9][0-9]*$ ]]"
+
+      - name: Clear the previous block
+        id: admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr edit "$PR_URL" --remove-label merge:blocked
+
+      # Check out the trusted default revision, never the labelled PR's code.
+      # The recipe fetches the PR into its own clean checkout after eligibility.
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+
+      - name: Configure Git identity from the token owner
+        env:
+          GH_TOKEN: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+        run: |
+          login=$(gh api user --jq .login)
+          id=$(gh api user --jq .id)
+          git config --global user.name "$(gh api user --jq '.name // .login')"
+          git config --global user.email "${id}+${login}@users.noreply.github.com"
+          echo "Token owner: $login"
+
+      # Steps that install the tools this repository's checks and Git hooks
+      # need, because the recipe runs affected checks and commits branch
+      # updates through the ordinary hooks. Keep the markers: setup-merging
+      # keeps this block when it reruns.
+      # >>> merging toolchain >>>
+      # Example for a Node project with husky hooks:
+      # - name: Set up Node
+      #   uses: actions/setup-node@v6
+      #   with:
+      #     node-version-file: .nvmrc
+      #     cache: npm
+      # - run: npm ci
+      # <<< merging toolchain <<<
+
+      - name: Load the recipe result schema
+        id: schema
+        run: |
+          # T3 disables regex patterns in output schemas. The next step that
+          # accepts a result validates it against the complete recipe schema.
+          schema=$(jq -c 'walk(if type == "object" then del(.pattern) else . end)' .github/merging/result.schema.json)
+          echo "value=$schema" >> "$GITHUB_OUTPUT"
+
+      - name: Run the merge recipe
+        id: agent
+        uses: BjRo/darrow/actions/agent-runner@runner-v0.1
+        with:
+          prompt: >-
+            /darrow-merge-pr:merge-pr ${{ env.PR_URL }}
+            Merging mode. Workflow run: ${{ env.RUN_URL }}.
+          result-schema: ${{ steps.schema.outputs.value }}
+          provider: ${{ env.MERGING_PROVIDER }}
+          model: ${{ env.MERGING_MODEL }}
+          marketplaces: ${{ env.MERGING_MARKETPLACES }}
+          plugins: ${{ env.MERGING_PLUGINS }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github-token: ${{ secrets.ARTIFICER_GITHUB_TOKEN }}
+          deadline-minutes: ${{ env.MERGING_DEADLINE_MINUTES }}
+          max-follow-ups: "0"
+          transcript-retention-days: ${{ env.MERGING_TRANSCRIPT_DAYS }}
+          transcript-artifact-name: merging-pr-${{ inputs.pr_number }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Validate the complete recipe result
+        id: validate_result
+        if: steps.agent.outputs.state == 'result'
+        env:
+          RESULT: ${{ steps.agent.outputs.result }}
+        run: bash .github/merging/validate-result.sh
+
+      # A valid blocked result already performed the recipe's stop reporting.
+      # Only a missing or invalid result needs this fallback, even after setup fails.
+      - name: Block when the session returned no result
+        id: report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ steps.agent.outputs.state }}
+          VALIDATION: ${{ steps.validate_result.outcome }}
+        run: |
+          case $STATE in
+            result)
+              [ "$VALIDATION" != success ] || exit 0
+              reason="the session returned an invalid result" ;;
+            no-result) reason="the session returned no result" ;;
+            waiting) reason="the session is waiting for an answer" ;;
+            failed) reason="the agent runner or session failed" ;;
+            *) reason="the job stopped before the session reported a result" ;;
+          esac
+          gh pr edit "$PR_URL" --remove-label merge:ready --add-label merge:blocked
+          gh pr comment "$PR_URL" --body "Merging blocked: $reason. Run: $RUN_URL"
+          exit 1

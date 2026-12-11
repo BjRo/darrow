@@ -82,7 +82,11 @@ a retry starts a new run, which departs from ADR-0017. See
 [ADR-0019](decisions/ADR-0019-run-the-artificer-agent-step-through-t3-code.md).
 The same plugin sets up the scheduled Documentation Drift workflow. Its
 committed filing setting is the grant: a complete scan may file one verified
-correction issue, and admission to Artificer stays with maintainers.
+correction issue, and admission to Artificer stays with maintainers. It also
+installs Merging in other repositories: the `merge:ready` label grants merge
+authority for one pull request, as
+[ADR-0021](decisions/ADR-0021-let-merge-ready-grant-merge-authority-for-one-pull-request.md)
+records.
 
 The [Agent runner](../actions/agent-runner/README.md) is the shared GitHub
 composite action for that agent step. It runs a caller's prompt in a T3 Code

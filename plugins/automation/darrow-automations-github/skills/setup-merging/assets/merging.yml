@@ -1,0 +1,56 @@
+# Merging admission: a pull request labelled merge:ready dispatches the
+# Merging agent on the default branch.
+#
+# setup-merging writes this file with merging-agent.yml and the support files
+# in .github/merging/. Commit and merge them together to the default branch.
+#
+# GitHub attaches pull_request_target jobs to the PR head's check suite.
+# Keep this admission job short. The dispatched agent can then wait for every
+# PR check, including this job, without waiting for itself.
+#
+# A public repository needs an Actions policy that allows pull_request_target
+# for exactly .github/workflows/merging.yml.
+name: Merging
+
+on:
+  pull_request_target:
+    types: [labeled]
+
+permissions:
+  actions: write
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  # Keep this check name so a successful admission supersedes old merge failures.
+  merge:
+    if: github.event.label.name == 'merge:ready'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: merging-admission-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Dispatch the agent on the default branch
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run merging-agent.yml --repo "$GITHUB_REPOSITORY"
+          --ref "$DEFAULT_BRANCH" -f pr_number="$PR_NUMBER"
+
+      - name: Block when dispatch fails
+        id: report
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr edit "$PR_URL" --remove-label merge:ready --add-label merge:blocked
+          gh pr comment "$PR_URL" --body "Merging blocked: could not dispatch the agent. Run: $RUN_URL"
+          exit 1

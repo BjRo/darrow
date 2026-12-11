@@ -10,7 +10,8 @@ engineering execution.
   Artificer: applying `artificer:ready` to an issue runs a Darrow recipe in
   GitHub Actions and delivers a pull request. It also sets up the daily
   Documentation Drift workflow, which files verified documentation correction
-  issues.
+  issues, and Merging, which squash-merges a pull request labelled
+  `merge:ready`.
 
 Installing a plugin grants no recurring execution or publication authority.
 Each automation runs only in a repository where you set it up. To deliver one

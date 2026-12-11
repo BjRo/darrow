@@ -1,6 +1,6 @@
 # Darrow Automations for GitHub
 
-This plugin sets up Darrow automations that run in GitHub Actions. It has two.
+This plugin sets up Darrow automations that run in GitHub Actions. It has three.
 
 **Artificer**: when someone applies the `artificer:ready` label
 to an issue, a workflow runs a Darrow recipe on that issue and reports the pull
@@ -19,6 +19,16 @@ issue per run. The `setup-documentation-drift` skill writes
 `.github/workflows/documentation-drift.yml` and its support files in
 `.github/documentation-drift/`, and checks two repository secrets by name.
 
+**Merging**: when someone applies the `merge:ready` label to a pull request,
+a short admission workflow dispatches an agent workflow on the default branch.
+The agent runs the
+[Merge PR recipe](https://github.com/BjRo/darrow/blob/main/plugins/task-recipe/darrow-merge-pr/README.md):
+it updates the branch, waits for every check on the exact head and
+squash-merges it. A stop swaps the label for `merge:blocked` with a comment.
+The `setup-merging` skill writes `.github/workflows/merging.yml`,
+`.github/workflows/merging-agent.yml` and support files in `.github/merging/`,
+creates both labels, and checks repository prerequisites and two secrets.
+
 Installing the plugin enables nothing; each automation runs only in a
 repository where you set it up and merged its workflow.
 
@@ -27,11 +37,14 @@ repository where you set it up and merged its workflow.
 Use it to set up, reinstall or reconfigure Artificer in a GitHub repository,
 including its recipe, plugins, toolchain steps, labels and secrets. Use it to
 set up or reconfigure Documentation Drift, including its schedule, scope,
-filing, secrets, runner reference and plugins.
+filing, secrets, runner reference and plugins. Use it to set up or
+reconfigure Merging, including its secrets, runner reference, plugins,
+toolchain and labels.
 
 To deliver one ticket from your own session, invoke Ticket to PR directly
 instead. To check documentation once from your own session, invoke the
-Documentation Drift recipe directly. Artificer runs only on GitHub-hosted runners. The agent harness, the
+Documentation Drift recipe directly. To merge one pull request from your own
+session, invoke Merge PR directly. Artificer runs only on GitHub-hosted runners. The agent harness, the
 coding-agent CLI that runs the recipe, can only be Claude Code for now.
 
 ## Hosts and prerequisites
@@ -51,7 +64,13 @@ target repository. It needs:
 Documentation Drift needs admin access only to list secrets, and no labels.
 Its filing token needs read and write access to Issues alone.
 
-Both workflows run on `ubuntu-latest`. Each calls the Darrow
+Merging setup needs write access for its labels and admin access to list
+secrets and read the Actions policy. Without admin access it reports those
+checks as unknown. Its GitHub token needs read and write access to Contents,
+Issues and Pull requests, plus Workflows when an update may bring in workflow
+changes.
+
+All workflows run on `ubuntu-latest`. Each agent workflow calls the Darrow
 [Agent runner](https://github.com/BjRo/darrow/blob/main/actions/agent-runner/README.md),
 a GitHub Action that runs the agent session. The runner installs the
 [T3 Code](https://t3.codes) and Claude Code versions its release pins, plus
@@ -59,9 +78,9 @@ the marketplaces and plugins named in the workflow. T3 Code is a command-line
 layer that starts an agent session in a chosen harness and returns its result. Your
 repository's own checks need their toolchain on the runner. Each setup proposes
 toolchain steps in a marked block of its workflow and asks you how to install
-tools that the runner does not provide. Artificer setup also proposes steps that
-install the repository's Git hook dependencies and enable its hooks on the
-runner; Documentation Drift makes no commits and needs none.
+tools that the runner does not provide. Artificer and Merging setup also
+propose steps that install the repository's Git hook dependencies and enable
+its hooks on the runner; Documentation Drift makes no commits and needs none.
 
 ## Installation
 
@@ -211,6 +230,72 @@ To read the reviewers' full reports, set `DRIFT_TRANSCRIPT_DAYS` above 0
 before the run and download the transcript artifact. Mind the
 [transcript exposure](#safety-boundaries).
 
+### Merging
+
+In the target repository, ask:
+
+```text
+Set up Merging in this repository.
+```
+
+To invoke it explicitly, use `/darrow-automations-github:setup-merging` in
+Claude Code or `$setup-merging` in Codex.
+
+Setup explains any existing installation first. A fresh installation
+defaults to:
+
+- secrets `CLAUDE_CODE_OAUTH_TOKEN` and `ARTIFICER_GITHUB_TOKEN`, or another
+  GitHub secret you name for either;
+- the floating runner reference `runner-v0.1`;
+- the `darrow-merge-pr` plugin from the Darrow marketplace, plus any
+  marketplaces and plugins from the repository's own Claude Code settings;
+- toolchain and Git hook steps it detected, because the recipe runs affected
+  checks and commits branch updates through the ordinary hooks.
+
+It writes these files:
+
+| File                                  | Purpose                                                                                   |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `.github/workflows/merging.yml`       | Admission on `merge:ready`: dispatches the agent on the default branch, within 5 minutes. |
+| `.github/workflows/merging-agent.yml` | The agent run, its toolchain block and the `merge:blocked` fallback.                      |
+| `.github/merging/result.schema.json`  | The Merge PR result schema.                                                               |
+| `.github/merging/validate-result.sh`  | Checks a returned result against that schema with Bash and `jq`.                          |
+
+The admission check stays short because GitHub attaches `pull_request_target`
+jobs to the PR head; the agent then waits for every PR check without waiting
+for itself. The runner's transport drops regex patterns that T3 cannot
+compile, so the validator restores the complete schema and requires the
+result to name the requested pull request.
+
+A rerun keeps the existing runner pin, secret names, toolchain block, plugins,
+model and limits. Setup shows the exact diff before it replaces a file or
+upgrades the runner reference, and writes only after you approve. A workflow
+pair it does not recognize, including an older single-workflow Merging, is
+replaced only after you decide to replace it whole.
+
+Setup checks these prerequisites and reports anything it cannot read as
+unknown, with your action:
+
+- squash merging allowed;
+- Actions enabled and allowed to use `actions/checkout`, the Agent runner and
+  the toolchain actions;
+- on a public repository, an Actions policy that allows `pull_request_target`
+  for exactly `.github/workflows/merging.yml`. Setup cannot read this policy;
+- both secrets, by name, and the target toolchain.
+
+To enable Merging, review the four files, commit them together and merge them
+to the default branch. Then verify both paths on pull requests you choose and
+authorize; setup applies no label:
+
+- **Merged path.** Apply `merge:ready` to an approved, non-draft PR with green
+  checks that you want merged. Expect a squash merge of its verified head.
+- **Blocked path.** Apply `merge:ready` to a PR that is safe to stop, such as
+  your own draft. Expect `merge:blocked` and one comment with the reason and
+  run link, with no update or merge.
+
+Watch the runs with
+`gh run list --repo <owner/name> --workflow merging-agent.yml`.
+
 ## Expected result
 
 After setup:
@@ -228,7 +313,16 @@ After Documentation Drift setup:
   `report.sh` exist, uncommitted.
 - A report lists each secret as present, missing or unknown.
 
-Neither setup makes a commit, push or pull request.
+After Merging setup:
+
+- `.github/workflows/merging.yml`, `.github/workflows/merging-agent.yml` and
+  `.github/merging/result.schema.json` and `validate-result.sh` exist,
+  uncommitted.
+- The `merge:ready` and `merge:blocked` labels exist.
+- A report lists each prerequisite and secret as ok, missing or unknown.
+
+No setup makes a commit, push or pull request, and Merging setup merges
+nothing.
 
 After a delivered run, the issue has a comment with the pull request URL and
 keeps `artificer:claimed`. Commits and the pull request appear under the
@@ -323,6 +417,22 @@ the issue has neither Artificer label.
 - **Transcripts** follow the Artificer rules above, through
   `DRIFT_TRANSCRIPT_DAYS`, default 0.
 
+### Merging boundaries
+
+- **Who can start a run.** Anyone with triage access can apply `merge:ready`,
+  which grants merge authority for that one pull request with your token and
+  Claude subscription. Removing the label revokes updates and merging at the
+  recipe's next check.
+- **Guards stay in the recipe.** Merge PR merges only a non-draft PR against
+  the default branch with no outstanding change request. It requires every
+  check green on the exact head, pins the merge to that head with
+  `--match-head-commit`, and never bypasses branch protection or force-pushes.
+- **Trusted code only.** The agent workflow runs on the default branch and
+  checks out the default revision, never the labelled PR's code, before the
+  recipe's eligibility checks.
+- **Transcripts** follow the Artificer rules above, through
+  `MERGING_TRANSCRIPT_DAYS`, default 0.
+
 ## Troubleshooting
 
 - **Applying the label starts no run.** Merge `artificer.yml` to the default
@@ -401,6 +511,21 @@ Documentation Drift:
 - **Setup refuses to write.** It needs your approval of the diff it showed, or
   your decision to replace an unfamiliar workflow.
 
+Merging:
+
+- **Applying `merge:ready` starts no run.** Merge both workflows to the
+  default branch. On a public repository, allow `pull_request_target` for
+  `.github/workflows/merging.yml` in an Actions policy.
+- **"Merging blocked: could not dispatch the agent".** `merging-agent.yml` is
+  missing from the default branch, or Actions refused the dispatch.
+- **"Merging blocked: the session returned an invalid result".** The result
+  failed `validate-result.sh` or named another pull request. Read the job log,
+  then apply `merge:ready` again.
+- **A push of an update is refused.** The GitHub token lacks Contents or
+  Workflows access, or branch protection refuses its owner.
+- **Setup refuses to write.** It needs your approval of the diff it showed, or
+  your decision to replace an unfamiliar installation.
+
 To stop an Artificer run, cancel it in the Actions tab. The report step still runs, comments
 the failure and removes `artificer:claimed`.
 
@@ -414,10 +539,11 @@ or with `ACTIONLINT` set to its path:
 bash plugins/automation/darrow-automations-github/tests/artificer-template.test.sh
 bash plugins/automation/darrow-automations-github/tests/setup-artificer-scripts.test.sh
 bash plugins/automation/darrow-automations-github/tests/setup-documentation-drift.test.sh
+bash plugins/automation/darrow-automations-github/tests/setup-merging.test.sh
 ```
 
-They check the workflow templates, the setup scripts and the drift reporter
-against fixture repositories outside this checkout and stubbed `gh`, `git`,
+They check the workflow templates, the setup scripts, the drift reporter and
+the Merging validator against fixture repositories outside this checkout and stubbed `gh`, `git`,
 `timeout` and `sleep` commands. None starts a real workflow run.
 
 ## License
