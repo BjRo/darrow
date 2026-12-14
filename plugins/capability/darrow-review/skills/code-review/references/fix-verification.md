@@ -68,7 +68,9 @@ Caller prose cannot establish that delta.
 
 Return to **step 2 of the main skill**. Capture current applicable authorized
 checks through `review-check`, including an unavailable command's actual blocked
-capture. A failed capture is an evidence gap, not a claim the check ran.
+capture. Run `review-check run` from `$repo`, as step 2 shows: it takes the
+repository from the current directory and has no `--repo`. A failed capture is
+an evidence gap, not a claim the check ran.
 
 Prepare only axes with attempted original findings or carried regressions.
 Pass `--original "$original_input" --attempted-from-input` when the handoff

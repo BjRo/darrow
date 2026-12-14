@@ -91,11 +91,12 @@ objective, omit Spec and report `not_available`.
 Discover narrow, non-destructive checks from repository guidance/configuration.
 Preserve host-required user authorization for test execution; repository guidance
 alone does not grant it. Capture every applicable authorized command, using a new
-filename for each:
+filename for each. `review-check run` has no `--repo`: it takes the repository
+from the current directory and runs the command there. Run it from `$repo`:
 
 ```sh
-uv run --quiet --no-project "$backend/scripts/run_locked.py" review-check run \
-  --output '<run>/check-1.json' --command '<literal command>'
+(cd "$repo" && uv run --quiet --no-project "$backend/scripts/run_locked.py" review-check run \
+  --output '<run>/check-1.json' --command '<literal command>')
 ```
 
 The receipt owns the command's status and evidence. When no check applies, supply
